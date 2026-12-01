@@ -95,7 +95,7 @@ listed here. Books made with 0.6.0 are migrated when this version starts on them
 ## 0.6.0 (2026-11-18)
 
 The jar is `exobooks-0.6.0.jar`. The numbers 0.3.0 to 0.5.1 have no jar: they went to the hosted
-service at exobooks.ai, which shares this numbering.
+version at exobooks.ai.
 
 Books made with 0.2.0 or earlier can't be opened: start this version on a new data directory.
 From this version on, a newer version migrates the books it finds.
