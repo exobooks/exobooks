@@ -1,32 +1,32 @@
 # exobooks API: the local server
 
-> **Version 0.18.0** · [changelog](changelog.md)
+> **Version 0.24.0** · [changelog](changelog.md)
 
 exobooks is a ledger system of record for bookkeeping agents: the books live in exobooks, a double-entry ledger with any number of ledgers and currencies and a history of every change, and the bookkeeping intelligence is your own AI agent, working the books from outside through this HTTP API. This server runs on the user's own machine and keeps the books on its disk. It makes no network calls.
 
-This is the whole documentation of exobooks 0.18.0, the version of the server that wrote it. The server writes its docs into the `docs/` directory of its work directory each time it starts, so they always describe the server that last ran there:
+This is the whole documentation of exobooks 0.24.0, the version of the server that wrote it. The server writes its docs into the `docs/` directory of its work directory each time it starts, so they always describe the server that last ran there:
 
 | File | What it is |
 |---|---|
 | `api.md` | This documentation: what each call does. |
-| `guide.md` | How to keep books with exobooks: how it is meant to be used, recipes for common work, and how to work with particular banks. |
+| `guide.md`, `guide/recipes/` | How to keep books with exobooks: core principles, UI linking, and a table of contents linking to standalone recipe pages under `guide/recipes/` (bookkeeping tasks and particular banks). |
 | `schema.sql` | The ledger schema, with comments on what each table and column means. |
 | `changelog.md` | What changed in each version. |
 
-**Read the guide's part on a task before you start it**, such as importing transactions from a user's bank. The guide is advice, and this documentation is what you can rely on.
+**Scan `guide.md` and read the linked recipe for a task before you start it**, such as tracking bills or importing transactions from a user's bank. The guide is advice, and this documentation is what you can rely on.
 
-**Status: early.** You can record and correct accounts, transactions, counterparties, metadata, and feeds and their lines; read the books with SQL as they are now or as they were at any earlier commit; list the history and undo a commit; and export the books as an SQLite file. Ledgers and currencies can't be changed or deleted once made. Everything here will change; the changelog says how.
+**Status: early.** You can record and correct accounts, transactions, counterparties, metadata, feeds and their lines, documents and attachments, line links, and checkpoints; read the books with SQL as they are now or as they were at any earlier commit; list the history and undo a commit; export the books as an SQLite file or a Beancount file; and link your user to views of the books in the UI, which only reads them. Ledgers and currencies can't be changed or deleted once made. Everything here will change; the changelog says how.
 
 ## Starting and stopping the server
 
 ```sh
-java -jar exobooks-0.18.0.jar [--dir <work directory>] [--port <port>]
+java -jar exobooks-0.24.0.jar [--dir <work directory>] [--port <port>]
 ```
 
 This command does not return: the server runs until it is stopped. Start it as a background process and leave it running while you work. It prints three lines on standard output (Java may print notices of its own before them, on standard error):
 
 ```
-exobooks 0.18.0
+exobooks 0.24.0
 Created a new realm in /path/to/exobooks-data
 Serving on http://127.0.0.1:8420, started in 563 ms
 ```
@@ -46,7 +46,7 @@ curl -s http://127.0.0.1:8420/api/status
 ```
 
 ```json
-{"service": "exobooks-local", "version": "0.18.0", "realm": {"head": "f770c3cc-77ef-43da-93d3-653fe08a3055", "depth": 0}, "exobooksVersion": "0.18.0"}
+{"service": "exobooks-local", "version": "0.24.0", "realm": {"head": "f770c3cc-77ef-43da-93d3-653fe08a3055", "depth": 0}, "exobooksVersion": "0.24.0"}
 ```
 
 To stop it:
@@ -84,14 +84,17 @@ The server gives its version as the first line it prints, as `version` in the an
 A **realm** holds books: any number of ledgers, and the history of every change to them.
 
 - A **ledger** is one set of books: a company, a person, a household. Its name is unique in the realm.
-- Each ledger has a tree of **accounts** under five roots that come with it: `Assets`, `Liabilities`, `Equity`, `Income` and `Expenses`. An account is named by its path from the root, joined with colons (`Assets:Checking`, `Expenses:Software:Hosting`), or by its numeric id. A name can't contain a colon. An account can be a *placeholder*, which holds sub-accounts but no lines, and can have an opening and a closing date, outside which it holds no lines.
+- Each ledger has a tree of **accounts** under five roots that come with it: `Assets`, `Liabilities`, `Equity`, `Income` and `Expenses`. An account is named by its path from the root, joined with colons (`Assets:Checking`, `Expenses:Software:Hosting`), or by its numeric id. A name can't contain a colon. An account can be a *placeholder*, which holds sub-accounts but no lines, and can have an opening and a closing date, outside which it holds no lines. The five roots are always placeholders and can't be renamed, moved or deleted.
 - A **currency** is named by its code, such as `USD`, and may have a description, such as `US dollar`. It has to be created before it is used.
 - A **transaction** is a memo and one or more **lines**. A line puts an amount of one currency into one account on one date, and may name a **counterparty** (a vendor, a customer, anyone on the other side, its name unique in the realm) and carry a memo of its own. A transaction has no date of its own: each line has one.
-- **Metadata** is key-value information on any row: an external id, the record a bank gave for a transaction. A key is declared before it is used, and a key declared *unique* has at most one row with each value.
+- **Metadata** is key-value information on any row: an external id, the record a bank gave for a transaction. A key is declared before it is used, and a key declared *unique* has at most one row with each value across the whole realm.
 - A **feed** is a source of transaction data for one account, such as a bank account or a card, and its **feed lines** are the records it gives, which are imported into the books as lines of transactions (below, under "Feeds, and importing from them").
+- A **document** is a file kept with the books — an invoice, a receipt, a bank statement, a closing statement, a filed return — stored once by its SHA-256 hash and attached to any rows (transactions, lines, counterparties, links, and the rest).
+- A **link** is a group of related lines: a bill's payable line and its payment lines, a receivable and its collections, a purchase and its refund, two charges for one order, or an accrual and its settlement.
 - Every change is a **commit**: a batch of changes applied together and added to a history that is never overwritten. The books can be read as they were at any commit.
+- A **checkpoint** gives a commit a human-readable name (such as a filed tax return, an audited statement, or a pre-cleanup save point), optionally scoped to a ledger and a `throughDate` so later figure-changing commits through that day require an explicit warning override and can be compared against the checkpoint.
 
-**Positive is a debit, negative is a credit**, and the lines of a transaction sum to zero in each currency. What the signs mean under each root:
+**Positive is a debit, negative is a credit**, and the lines of a transaction sum to zero in each ledger and currency. What the signs mean under each root:
 
 | Root | A positive line | A negative line |
 |---|---|---|
@@ -124,12 +127,12 @@ Any answer, an error included, may carry `contextForAgents`: a list of short not
 ## Writing: `POST /commit`
 
 ```json
-{"exobooksVersion": "0.18.0", "mutations": [...], "message": "Categorized October's card charges, as approved", "dryRun": false}
+{"exobooksVersion": "0.24.0", "mutations": [...], "message": "Categorized October's card charges, as approved", "dryRun": false, "overrideWarnings": [...]}
 ```
 
 `exobooksVersion` is required: the version of exobooks the request was written against, the one this document describes. If a later version has broken what that version did, the request is answered 409 and changes nothing: read what has changed, at the address in the error's `data` as `changes`, and send the request again with `serverVersion`, also in `data`, as its `exobooksVersion`.
 
-The mutations are applied in order as one commit, or not at all. `message` (optional) says what the commit is for and on whose authority; it is kept with the commit. `dryRun: true` checks everything and answers as if it had committed, committing nothing.
+The mutations are applied in order as one commit, or not at all. `message` (optional, except required and non-blank when `overrideWarnings` is non-empty) says what the commit is for and on whose authority; it is kept with the commit. `dryRun: true` checks everything and commits nothing; what it answers is below.
 
 The answer:
 
@@ -139,17 +142,33 @@ The answer:
 
 `commit` is the new commit's id and `depth` its number in the history. `ids` maps each tempid (below) to the id it named. `skipped` lists the positions of mutations that `ifAbsent` (below) found already applied; if nothing changed at all, no commit is made, `commit` is the latest one, and the answer has `"unchanged": true`.
 
+A dry run makes no commit, so its answer has `"commit": null`, `"dryRun": true` and no `depth`, with the `ids` and `skipped` the commit would have had. It has no `unchanged` either, even when the commit would have changed nothing.
+
+When a write (`POST /commit` or `POST /commits/<id>/undo`, including `dryRun: true`) triggers a warning that is not covered by `overrideWarnings`, nothing is committed and the request is answered **409**, with `warnings` in the error's `data` (and each warning's `message` echoed in `contextForAgents`):
+
+```json
+{"error": {"message": "The commit triggered warnings that were not overridden; nothing was committed",
+           "data": {"warnings": [
+             {"type": "checkpoint_changed",
+              "override": {"type": "checkpoint_changed", "checkpointId": 1},
+              "message": "Would change figures on or before 2025-12-31 in ledger 1, which is covered by checkpoint \"2025 Form 1065\" (id 1). Read GET /checkpoints/1 to see the differences since the checkpoint.",
+              "data": {"checkpointId": 1, "ledgerId": 1, "name": "2025 Form 1065", "throughDate": "2025-12-31", "commit": "413917e9-7ec9-404a-8f07-d3ea80447a0d"}}
+           ]}}}
+```
+
+Each warning has `type`, a stable name for the kind of warning; `override`, a structured object to pass in `overrideWarnings` to confirm proceeding; `message`, a sentence saying what would happen; and `data`, an object of the values it concerns. To proceed, resend the request with each warning's `override` object in `overrideWarnings` and a non-blank `message` explaining why. Callers running planned multi-commit backfills may also supply `overrideWarnings` (with a non-blank `message`) proactively; an unused valid override is accepted without error, while an unknown warning type or malformed override is answered 400. When all triggered warnings are overridden, the write succeeds 200 (with no `warnings` field) and records only the warnings that actually triggered as `overriddenWarnings` on the commit.
+
 A request that can't be applied changes nothing and is answered 400, with `mutation` in the error's `data`, the position of the one at fault counting from 0, and `line`, when it is one of a transaction's lines, counting from 0:
 
 ```json
-{"error": {"message": "The lines don't balance", "data": {"mutation": 1, "currency": "USD", "sum": "0.01"}}}
+{"error": {"message": "The lines don't balance", "data": {"mutation": 1, "ledgerId": 1, "currency": "USD", "sum": "0.01"}}}
 ```
 
 ### Naming rows, and tempids
 
 A row is named by its numeric id. Inside the request that creates it, that id isn't known yet, so a mutation that creates a row may give it a temporary id, a **tempid**: `"id": "<any string>"`. Later mutations in the same request use the tempid where an id goes. A string is always a tempid and an integer always a real id: `"ledgerId": "books"` is the ledger this request creates, `"ledgerId": 1` the ledger whose id is 1. A tempid names one row of its request, and lasts only for that request; the answer's `ids` gives the real ids to use afterwards. A transaction's lines can have tempids too.
 
-An account is named by `accountId`, or by `ledgerId` and `accountFQN` (its path, `"Expenses:Repairs"`). A parent account likewise by `parentId` or `parentFQN`. A currency by its code. Other rows by `ledgerId`, `transactionId`, `lineId`, `counterpartyId`, `feedId` and `feedLineId`.
+An account is named by `accountId`, or by `ledgerId` and `accountFQN` (its path, `"Expenses:Repairs"`); a `ledgerId` given with `accountId` must be the account's ledger. A parent account likewise by `parentId` or `parentFQN`. A currency by its code. Other rows by `ledgerId`, `transactionId`, `lineId`, `counterpartyId`, `feedId`, `feedLineId`, `documentId`, `linkId` and `checkpointId`.
 
 ### The mutations
 
@@ -171,7 +190,7 @@ A `?` marks an optional field.
 | `delete_transaction` | `transactionId` |
 | `create_metadata_key` | `name`, `description`?, `unique`? |
 | `update_metadata_key` | `name`, and `description`, `unique`, or both |
-| `set_metadata` | `table` (`ledger`, `account`, `transaction`, `line`, `counterparty`, `currency`, `feed` or `feedLine`), `rowId`, `key`, `value` (null deletes) |
+| `set_metadata` | `table` (`ledger`, `account`, `transaction`, `line`, `counterparty`, `currency`, `feed`, `feedLine`, `document`, `link` or `checkpoint`), `rowId`, `key`, `value` (null deletes) |
 | `create_feed` | `displayName`, the account?, `metadata`? |
 | `update_feed` | `feedId`, and `displayName`, the account (`accountId` null clears it), or both |
 | `delete_feed` | `feedId`; its feed lines are deleted with it, and none may be imported |
@@ -180,6 +199,19 @@ A `?` marks an optional field.
 | `delete_feed_line` | `feedLineId`, which must not be imported |
 | `link_feed_line` | `lineId`, `feedLineId`: the line was imported from the feed line |
 | `unlink_feed_line` | `lineId`, `feedLineId` |
+| `create_document` | `name`, `mediaType`, `contentBase64` (up to 16 MiB decoded), `note`?, `metadata`? |
+| `update_document` | `documentId`, and any of `name`, `mediaType`, `note` (null clears), `metadata` (sets the keys it gives; a null value deletes one) |
+| `delete_document` | `documentId`; deletes its attachments and bytes |
+| `attach_document` | `documentId`, `table` (`ledger`, `account`, `transaction`, `line`, `counterparty`, `currency`, `feed`, `feedLine`, `document`, `link` or `checkpoint`), `rowId` |
+| `detach_document` | `documentId`, `table`, `rowId` |
+| `create_link` | `lines`? (array of line ids), `note`?, `metadata`? |
+| `update_link` | `linkId`, and any of `note` (null clears), `metadata` (sets the keys it gives; a null value deletes one) |
+| `delete_link` | `linkId`; removes its memberships without deleting the lines |
+| `link_lines` | `linkId`, `lines` (non-empty array of line ids) |
+| `unlink_lines` | `linkId`, `lines` (non-empty array of line ids) |
+| `create_checkpoint` | `name`, `commit`, `ledgerId`?, `throughDate`?, `note`?, `metadata`? |
+| `update_checkpoint` | `checkpointId`, and any of `name`, `commit`, `ledgerId`, `throughDate`, `note` (null clears the last three) |
+| `delete_checkpoint` | `checkpointId` |
 
 Any mutation that creates a row may also have `id`, a tempid, and every `create_*` mutation takes `ifAbsent` (below, under "Metadata, and importing safely").
 
@@ -190,7 +222,7 @@ A line of `create_transaction` has the account, `amount`, `currency` and `date`,
 An example that sets up books and records a transaction from a bank's feed, which can be sent again without recording anything twice, since every create has `ifAbsent` and the transaction carries the bank's id under a unique key:
 
 ```json
-{"exobooksVersion": "0.18.0", "mutations": [
+{"exobooksVersion": "0.24.0", "mutations": [
   {"type": "create_currency", "code": "USD", "description": "US dollar", "ifAbsent": true},
   {"type": "create_metadata_key", "name": "bank.id", "unique": true, "description": "The bank's id for a transaction", "ifAbsent": true},
   {"type": "create_ledger", "id": "books", "name": "Marlow Studio LLC", "ifAbsent": true},
@@ -206,7 +238,7 @@ An example that sets up books and records a transaction from a bank's feed, whic
 
 ### Metadata, and importing safely
 
-Metadata is set with `"metadata": {"key": value}` on whatever a mutation creates, each line included, or with `set_metadata`. A key must be declared first, with `create_metadata_key`. A value is a string, an integer, a number, a boolean (kept as 1 or 0), or an object or array (kept as JSON). A key declared `"unique": true` has at most one row with each value, which the server enforces.
+Metadata is set with `"metadata": {"key": value}` on whatever a mutation creates, each line included, or with `set_metadata`. A key must be declared first, with `create_metadata_key`. A value is a string, an integer, a number, a boolean (kept as 1 or 0), or an object or array (kept as JSON). A key declared `"unique": true` has at most one row with each value across the whole realm (not per ledger or per feed), which the server enforces.
 
 `"ifAbsent": true` makes a create safe to send again: if the row it would create exists, it does nothing, its tempids name the row that exists, and its position is listed in `skipped`. The row that exists is the one its unique keys' values identify, when its metadata gives a value for a unique key. Otherwise it is the one its natural key identifies, if its kind of row has one:
 
@@ -220,10 +252,15 @@ Metadata is set with `"metadata": {"key": value}` on whatever a mutation creates
 | A transaction | none: with `ifAbsent` it needs a value for a unique key, in its metadata or a line's, and is refused without one |
 | A feed | none, since its `displayName` need not be unique: with `ifAbsent` and no value for a unique key, a feed is always created |
 | A feed line | none: with `ifAbsent` it needs a value for a unique key in its metadata, and is refused without one |
+| A document | its content's SHA-256 hash (`document.sha256`) |
+| A link | none: with `ifAbsent` it needs a value for a unique key in its metadata, and is refused without one |
+| A checkpoint | its `ledgerId` and `name` (or `name` alone for a realm-level checkpoint) |
 
 The codes, names and paths in the table are unique, so a create without `ifAbsent` that gives one already taken is refused. A `create_metadata_key` with `ifAbsent` is refused when a key of that name exists and its `unique` is not the request's, which is false if left out.
 
-Unique keys are what make an import safe to run again. Declare one for each source's ids, such as `bank.id`, and put the source's id on each row as you create it. For a transaction, its own unique keys name the transaction and each line's name that line; a key that names a row of another kind, or two lines that name the same line, are refused, and so is a mix of keys of which some name rows and some don't. With `ifAbsent`, a line given a tempid must carry a unique key, since that is what names the line when the request runs again.
+Unique keys are what make an import safe to run again. Declare one for each source's ids, such as `bank.id`, and put the source's id on each row as you create it. A unique key's values are unique across the whole **realm**, not per ledger or per feed. When an external system numbers each company, account, or file on its own (for example, two QuickBooks companies both having `Account.143`, `Purchase.6`, and `Vendor.12`), either carry that scope in the metadata value (such as `<QuickBooks company id>/Purchase.6` or `<account>/row-1`) or declare one unique key per source (such as `qbo.<company>.id`). Counterparties belong to the realm and have no ledger to check, so scoping the value or key is what keeps two companies' `Vendor.12` apart. The guide compares the two patterns.
+
+For a transaction, its own unique keys name the transaction and each line's name that line, and two lines that name the same line are refused. In any create, a key that names a row of another kind is refused, and so is a mix of keys of which some name rows and some don't. With `ifAbsent`, a unique-key match whose structural scope contradicts the request is also refused 400 (with `table`, `rowId`, and the row's scope in `data`) rather than silently skipped: an account, transaction, line, feed (when given an account, including when the matched feed has no account yet), checkpoint (including ledger-scoped vs. realm-level), or link (when given lines) whose ledgers differ from those the create names; a feed line in another feed; a ledger with a different name; or a document with different bytes. With `ifAbsent`, a line given a tempid must carry a unique key, since that is what names the line when the request runs again.
 
 So a rerun of the same import, or a request retried after a timeout, changes nothing it already did.
 
@@ -249,7 +286,7 @@ Feeds can overlap, and a feed can repeat itself: the same charge may come from a
 Importing feed line 41, a hosting charge on checking:
 
 ```json
-{"exobooksVersion": "0.18.0", "mutations": [
+{"exobooksVersion": "0.24.0", "mutations": [
   {"type": "create_transaction", "memo": "AMAZON WEB SERVICES aws.amazon.com", "lines": [
     {"id": "bank", "ledgerId": 1, "accountFQN": "Assets:Checking", "amount": "-312.58", "currency": "USD", "date": "2026-07-24"},
     {"ledgerId": 1, "accountFQN": "Expenses:Hosting", "amount": "312.58", "currency": "USD", "date": "2026-07-24"}
@@ -258,25 +295,57 @@ Importing feed line 41, a hosting charge on checking:
 ]}
 ```
 
+### Documents and links
+
+A **document** is a file kept in the realm: `create_document` takes its filename (`name`), MIME type (`mediaType`), base64 bytes (`contentBase64`, up to 16 MiB decoded), and optional `note` and `metadata`. Its bytes sit in a 1:1 side table `document_content` (keyed by `document_id`), separate from the `document` row so editing a document's name, note, metadata or attachments never rewrites its bytes into another commit. Because `sha256` (lowercase hex) is unique on `document`, uploading the same file again with `"ifAbsent": true` skips it and binds its tempid to the existing row; if `"ifAbsent": true` matches an existing document by a unique metadata key whose stored `sha256` differs from the uploaded bytes, the mutation is refused 400 rather than silently returning the old file. `attach_document` and `detach_document` attach a document to zero, one, or many rows of any table (a transaction, a line, a counterparty, a link, a checkpoint, and so on); deleting a row removes its attachments without deleting the document. Download a document's raw bytes with `GET /documents/<id>/content`.
+
+A **link** (`create_link`, `link_lines`, `unlink_lines`) is an undirected group of related lines, with an optional `note` and its own metadata and attachments. Deleting a line removes it from its links without deleting the link; `delete_link` removes the group without deleting its lines. In a payable, receivable, or clearing account, grouping a bill's line with its payment lines lets one query answer what is still unpaid (`GROUP BY link_id HAVING sum(amount) <> 0`). The guide describes how to use documents and links for invoices, bills, partial payments, refunds and cash-basis reporting.
+
+### Checkpoints
+
+A **checkpoint** names an existing commit of the realm (`commit`, a UUID validated against the realm's history). `name` is unique within `ledgerId`, and unique among realm-level checkpoints where `ledgerId` is omitted. When `ledgerId` is given, that ledger must have existed at `commit`. `throughDate` (`YYYY-MM-DD`, inclusive) is optional and requires `ledgerId`; without `throughDate`, the checkpoint is a plain commit bookmark that never emits write warnings. Checkpoints carry `metadata`, `tagging`, and `attachment` under table ID 13 (so a filed tax return PDF or audit report attaches directly to the checkpoint).
+
+Checkpoints never permanently lock the books, but a watched checkpoint (one with `throughDate` set) guards its period with a confirmable warning. Each `POST /commit` or `POST /commits/<id>/undo` (including `dryRun: true`) is checked against the watched checkpoints in place when it starts. If the write would change figures covered by a watched checkpoint and `overrideWarnings` does not include `{"type": "checkpoint_changed", "checkpointId": <id>}`, nothing is committed and the request is answered 409 with a `checkpoint_changed` warning in `error.data.warnings` (above, under "Writing: `POST /commit`"). Resending with that override object in `overrideWarnings` and a non-blank `message` commits cleanly and records `overriddenWarnings` on the commit.
+
+Figure-changing edits for a checkpoint `(ledgerId, throughDate)` are those that change any account's net subtree total in some currency on some date on or before `throughDate`, netting all line edits and account moves in the commit together. Net-zero rewrites (such as collapsing a same-day clearing transfer, splitting a line on the same account, currency and date, or moving offsetting sibling accounts together) and harmless edits (memos, counterparties, `at`, metadata, documents, attachments, links, feeds and pure account renames) do not warn.
+
+`GET /checkpoints/<id>`, optionally `?commit=<id>`, reads checkpoint `<id>` at that commit (or head) and compares the books at `checkpoint.commit` against it:
+
+```json
+{"commit": "9b1a...",
+ "checkpoint": {"id": 1, "ledgerId": 1, "name": "2025 Form 1065", "commit": "4139...", "depth": 10, "throughDate": "2025-12-31", "note": "Signed 2026-09-01"},
+ "accounts": [
+   {"ledgerId": 1, "accountId": 2, "fqn": "Assets", "currency": "USD", "checkpoint": "-475", "current": "9694", "difference": "10169"}
+ ],
+ "commits": [
+   {"commit": "7c2f...", "depth": 12, "at": "2026-09-10T18:00:00.000Z", "message": "Reclassed legal fee to building improvements", "author": "ada@example.com"}
+ ]}
+```
+
+`checkpoint.depth` is the checkpoint commit's depth (for UI links `/at/<depth>/...`). `accounts` lists every account in tree order (per currency) whose subtree total through `throughDate` (or across all dates if `throughDate` is omitted) differs between `checkpoint.commit` and `commit`, with `fqn: null` for an account deleted since the checkpoint and `checkpointFqn` when the account's path changed. `commits` lists every commit strictly after `checkpoint.commit` through `commit` that made a figure-changing edit within the checkpoint's scope, in chronological order.
+
 ## Reading
 
 Every read answers with `commit`, the id of the commit it read: the latest, unless the request names an earlier one with `?commit=<id>`, which reads the books as they were then.
 
 - `GET /ledgers`: the realm's ledgers, `{"commit", "ledgers": [{"id", "name"}, ...]}`.
 - `GET /ledgers/<id>/accounts`, optionally `?asOf=YYYY-MM-DD`: the ledger's chart of accounts in tree order (each root, then its sub-accounts by name), each account with its `fqn`, `id`, `parentId`, `placeholder`, `openedOn` and `closedOn` if set, and `totals`, one amount per currency, sub-accounts included. `asOf` counts only lines dated on or before that day.
+- `GET /ledgers/<id>/beancount`, optionally `?commit=<id>`: one ledger as a Beancount file (below).
+- `GET /checkpoints/<id>`, optionally `?commit=<id>`: a checkpoint's details, rolled-up account differences since its commit, and the commits responsible (above, under "Checkpoints").
 - `POST /query`: any other question, in SQL (below).
+- `GET /documents/<id>/content`, optionally `?commit=<id>`: the raw bytes of document `<id>`, with its stored `Content-Type` and `Content-Disposition: attachment`.
 - `GET /export`, optionally `?commit=<id>`: the realm's whole database as an SQLite file (below).
 - `GET /commits` and `GET /commits/<id>`: the history, and what one commit changed (below, under "History, and undoing a commit").
 
 ### SQL: `POST /query`
 
 ```json
-{"exobooksVersion": "0.18.0", "sql": "SELECT date, memo FROM line WHERE account_id = ? ORDER BY date", "params": [6], "commit": "<id>"}
+{"exobooksVersion": "0.24.0", "sql": "SELECT date, memo FROM line WHERE account_id = ? ORDER BY date", "params": [6], "commit": "<id>"}
 ```
 
 `exobooksVersion` is optional here, and works as it does on a commit. Send it with a query you save, so that a later version that breaks the query refuses it rather than answering something else.
 
-One statement, in SQLite's dialect, that begins `SELECT`, `WITH`, `VALUES` or `EXPLAIN`, with `?` placeholders bound from `params` (strings, numbers, booleans as 1 or 0, null), on the realm's database at the latest commit or at `commit`. The answer is `{"commit", "columns": [...], "rows": [[...], ...], "rowCount", "truncated"}`.
+One statement, in SQLite's dialect, that begins `SELECT`, `WITH`, `VALUES` or `EXPLAIN`, with `?` placeholders bound from `params` (strings, numbers, booleans as 1 or 0, null), on the realm's database at the latest commit or at `commit`. The server writes each placeholder as `?N`, the number SQLite gives it, so a compound `SELECT`, such as a `UNION`, ordered by an expression with a placeholder in it is refused: order it by a result column's alias or number, `ORDER BY 1`. The answer is `{"commit", "columns": [...], "rows": [[...], ...], "rowCount", "truncated"}`.
 
 The tables are the ledger schema's: [`schema.sql`](schema.sql), in the docs beside this document, gives it, with comments on what each table and column means, and `SELECT name, sql FROM sqlite_schema` lists them from the realm itself. No mutation writes the tables `tag`, `tagging` and `line_conversion`, so they are empty. What to know:
 
@@ -294,7 +363,7 @@ The tables are the ledger schema's: [`schema.sql`](schema.sql), in the docs besi
   - The `bigdec_` functions can be called too: `bigdec_sum`, `bigdec_avg`, `bigdec_abs`, `bigdec_neg`, `bigdec_add`, `bigdec_sub`, `bigdec_mul`, `bigdec_div`, `bigdec_round(x, n)`, `bigdec_text(x)` and `bigdec_text(x, n)`.
 
   A realm can hold several currencies, so sum per `currency_id`.
-- Metadata is the table `metadata (table_id, row_id, key_id, value)`, with the keys in `metadata_key`. Table ids: 1 ledger, 2 account, 3 txn, 4 line, 5 counterparty, 7 currency, 9 feed, 10 feed_line. Select `value` as it is: a value written as a string, a number or a boolean comes back as one. Each transaction's `bank.id`, for example:
+- Metadata is the table `metadata (table_id, row_id, key_id, value)`, with the keys in `metadata_key`. Table ids: 1 ledger, 2 account, 3 txn, 4 line, 5 counterparty, 7 currency, 9 feed, 10 feed_line, 11 document, 12 link, 13 checkpoint. Select `value` as it is: a value written as a string, a number or a boolean comes back as one. Each transaction's `bank.id`, for example:
 
   ```sql
   SELECT t.id, t.memo, m.value FROM txn t
@@ -317,7 +386,7 @@ The limits: the database can only be read; `ATTACH` is refused; one statement pe
 ], "nextBefore": 12}
 ```
 
-The `commit` outside the list is the latest one. In the list, `message`, `author` and `undoes` (the commit this one undid) appear when the commit has them. A server that has users records the one who made a commit as its `author`; the local server records none. `nextBefore`, present when there are earlier commits, goes in `?before=<depth>` to get the next page, which lists the commits numbered below it.
+The `commit` outside the list is the latest one. In the list, `message`, `author`, `undoes` (the commit this one undid) and `overriddenWarnings` (the warning overrides that applied to this commit) appear when the commit has them. A server that has users records the one who made a commit as its `author`; the local server records none. `nextBefore`, present when there are earlier commits, goes in `?before=<depth>` to get the next page, which lists the commits numbered below it.
 
 `GET /commits/<id>` says what one commit changed, row by row, in the tables of the ledger schema:
 
@@ -328,15 +397,15 @@ The `commit` outside the list is the latest one. In the list, `message`, `author
  "changes": [{"table": "line", "op": "update", "key": {"id": 41}, "old": {"account_id": 6}, "new": {"account_id": 9}}]}
 ```
 
-`op` is `insert`, with the row as `new`; `delete`, with the row as `old`; or `update`, with the columns it changed as `old` and `new`. `key` is the row's primary key. Values are as `POST /query` gives them, except that a metadata value that is an object or an array is given as JSON. `parent` is the commit before it, to read the books just before this one with `?commit=`. `summary` counts the rows of each table the commit inserted, updated and deleted, and `changeCount` is their total. An answer holds up to 1,000 changes, and fewer when they come to more than 16 MiB; `nextAfter`, present when there are more, goes in `?after=<position>` to get the next ones.
+`op` is `insert`, with the row as `new`; `delete`, with the row as `old`; or `update`, with the columns it changed as `old` and `new`. `key` is the row's primary key. Values are as `POST /query` gives them, except that a metadata value that is an object or an array is given as JSON, and `document_content.data` is given as `{"bytes": <length>}` rather than base64 (use `GET /documents/<id>/content?commit=<id>` for the bytes). `parent` is the commit before it, to read the books just before this one with `?commit=`. `summary` counts the rows of each table the commit inserted, updated and deleted, and `changeCount` is their total. An answer holds up to 1,000 changes, and fewer when they come to more than 16 MiB; `nextAfter`, present when there are more, goes in `?after=<position>` to get the next ones.
 
 ### Undoing a commit: `POST /commits/<id>/undo`
 
 ```json
-{"exobooksVersion": "0.18.0", "message": "Entered twice, as Ada pointed out", "dryRun": false}
+{"exobooksVersion": "0.24.0", "message": "Entered twice, as Ada pointed out", "dryRun": false, "overrideWarnings": [...]}
 ```
 
-Undoing a commit writes the inverse of its changes as a new commit, so nothing leaves the history, and an undo can itself be undone. `exobooksVersion`, `message` and `dryRun` work as they do on `POST /commit`, and the answer is a commit's, with `undid` the commit undone. A commit that changed nothing has nothing to undo: no commit is made and the answer has `"unchanged": true`.
+Undoing a commit writes the inverse of its changes as a new commit, so nothing leaves the history, and an undo can itself be undone. `exobooksVersion`, `message`, `dryRun` and `overrideWarnings` work as they do on `POST /commit`, and the answer is a commit's, with `undid` the commit undone. A commit that changed nothing has nothing to undo: no commit is made and the answer has `"unchanged": true`.
 
 An undo applies only if it can be done cleanly. Later commits may have changed other columns of a row this commit changed, but a row whose changed columns hold something else is a conflict, and so is any change that leaves the books breaking one of their rules. A conflict changes nothing and is answered 409, with up to 100 of them as `conflicts` in the error's `data`:
 
@@ -359,17 +428,22 @@ An undo applies only if it can be done cleanly. Later commits may have changed o
 | `account-under-itself` | An account would end up beneath itself. |
 | `unique-value-shared` | Two rows would have the same value for the unique metadata key in `key`. |
 | `transaction-without-lines` | A transaction would have no lines left. |
-| `transaction-out-of-balance` | A transaction's lines would no longer sum to zero in each currency. |
+| `transaction-out-of-balance` | A transaction's lines would no longer sum to zero in each ledger and currency. |
 | `account-closed-before-opened` | An account's closing date would come before its opening date. |
-| `metadata-on-missing-row`, `tagging-on-missing-row` | Metadata or a tag remains on the row in `table` and `key`, which the undo would remove. |
+| `checkpoint-through-date-without-ledger` | A checkpoint would have `through_date` set with no `ledger_id`. |
+| `checkpoint-duplicate-name` | Two realm-level checkpoints would share the same `name`. |
+| `checkpoint-ledger-not-at-commit` | A checkpoint would have a `ledger_id` whose ledger did not exist at its `commit_id`. |
+| `metadata-on-missing-row`, `tagging-on-missing-row`, `attachment-on-missing-row` | Metadata, a tag or an attachment remains on the row in `table` and `key`, which the undo would remove. |
 
 To undo such a commit, first undo or change what stands in the way, usually the later commits, latest first.
 
-### The export: `GET /export`
+### The exports: `GET /export` and `GET /ledgers/<id>/beancount`
 
-The realm's database, at the latest commit or at `?commit=<id>`, as an SQLite file (`application/vnd.sqlite3`) that any SQLite opens: every table above, everything in it. Keep it as a backup, or read it with your own tools.
+`GET /export`, optionally `?commit=<id>`, gives the realm's whole database at that commit as an SQLite file (`application/vnd.sqlite3`) that any SQLite opens: every table above, everything in it. Keep it as a backup, or read it with your own tools.
 
-Amounts in the file are bigdecs, which a plain SQLite can't do arithmetic on. To read one, decode its bytes: the single byte `80` (hex) is zero. Any other amount is ±0.d₁d₂…dₙ × 100^E, with base-100 digits dᵢ and the first and last not 0. Its first byte is `C0 + E` for a positive amount and `100 − (C0 + E)` (hex) for a negative one, and a byte follows for each digit: dᵢ for a positive amount; for a negative one, 99 − dᵢ for each digit but the last, and 100 − dₙ for the last. So `c1 0c 32` is 12.50, `3f 57 32` is −12.50, and `c2 18` is 2400.
+Amounts in the SQLite file are bigdecs, which a plain SQLite can't do arithmetic on. To read one, decode its bytes: the single byte `80` (hex) is zero. Any other amount is ±0.d₁d₂…dₙ × 100^E, with base-100 digits dᵢ and the first and last not 0. Its first byte is `C0 + E` for a positive amount and `100 − (C0 + E)` (hex) for a negative one, and a byte follows for each digit: dᵢ for a positive amount; for a negative one, 99 − dᵢ for each digit but the last, and 100 − dₙ for the last. So `c1 0c 32` is 12.50, `3f 57 32` is −12.50, and `c2 18` is 2400.
+
+`GET /ledgers/<id>/beancount`, optionally `?commit=<id>`, gives one ledger at that commit as a Beancount file (`text/plain; charset=utf-8`), with the commit id in the `X-Exobooks-Commit` header and a `;; commit: <id>` comment at the top. Accounts without `openedOn` open on `1900-01-01`, each currency used in the ledger is declared as a commodity and an `operating_currency`, transactions are ordered chronologically, and scalar metadata on accounts, currencies, transactions and lines is exported with keys sanitized to Beancount's syntax (JSON object and array metadata values are omitted). Output is deterministic for a commit and passes `bean-check`.
 
 ## Links to the UI
 

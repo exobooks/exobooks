@@ -6,6 +6,64 @@ change the API, and this file says how. A release's jar is named `exobooks-<vers
 and a running server gives its version as the first line it prints and as `version` in the
 answer to `GET /api/status`.
 
+## 0.24.0 (2026-12-03)
+
+The jar is `exobooks-0.24.0.jar`. The numbers 0.19.0 to 0.23.6 have no jar: what they changed for
+the ledger and UI is listed here. Books made with 0.6.0, 0.16.2, or 0.18.0 are migrated when this
+version starts on them.
+
+### Breaking
+
+- A request that declares an `exobooksVersion` before 0.24.0, 0.18.0 included, is answered 409:
+  0.24.0 breaks what came before.
+
+### Added
+
+- **Confirmable write warnings (`409` + `overrideWarnings`):** commits and undos (including `dryRun: true`) that change any account's net subtree total on any `(currency, date)` on or before a watched checkpoint's `throughDate` (checked against the watched checkpoints in place when the commit starts, netting line edits and account moves together) commit nothing and answer `409 Conflict` with `error.data.warnings` (each carrying `type`, `override`, `message`, and `data`). Resend with each warning's `override` object (`{"type": "checkpoint_changed", "checkpointId": <id>}`) in `overrideWarnings` and a non-blank `message` — or pass `overrideWarnings` proactively on planned backfills — to commit cleanly (`200 OK`, no `warnings` field) and record the triggered overrides as `overriddenWarnings` on the commit (`GET /commits`, `GET /commits/<id>`, and `GET /checkpoints/<id>`). Net-zero cleanups (such as collapsing a same-day clearing transfer, splitting a line on the same account, currency, and date, or moving offsetting sibling accounts together) and harmless edits stay silent.
+- **Checkpoints** (`checkpoint` table, table ID 13): `create_checkpoint`, `update_checkpoint`, and `delete_checkpoint` mutations in `POST /commit` give any commit a human-readable name, with optional `ledgerId`, `throughDate`, `note`, and `metadata` (and accept attached documents via `attach_document`).
+- `GET /checkpoints/<id>`, optionally `?commit=<id>`, returns the checkpoint (with its commit's `depth`), rolled-up account differences between the checkpoint's commit and the read commit, and the commits responsible in chronological order.
+- Documents and attachments: `create_document`, `update_document`, `delete_document`, `attach_document` and `detach_document` store files (up to 16 MiB decoded, deduplicated by SHA-256) in the realm and attach them to any rows (`transaction`, `line`, `counterparty`, `link`, `account`, `ledger`, `checkpoint`, and the rest). `GET /api/documents/<docId>/content` (optionally `?commit=<id>`) downloads a document's raw bytes.
+- Line links: `create_link`, `update_link`, `delete_link`, `link_lines` and `unlink_lines` group related lines — such as a bill's payable line and its payment lines, a receivable and its collections, a purchase and its refund, or split charges for one order — so open balances and settlements can be queried directly in SQL.
+- `GET /ledgers/<id>/beancount`, optionally `?commit=<id>`, exports one ledger as a Beancount file (`text/plain; charset=utf-8`), with scalar metadata on accounts, currencies, transactions and lines (JSON object and array metadata omitted).
+
+### Guide
+
+- Added "Scoping unique metadata keys": comparing value-scoped ids (`<company-id>/Purchase.6`) and per-source key names (`qbo.<company>.id`, which also lets a shared counterparty carry ids from multiple companies without migrating an earlier import).
+- Split the guide's recipes out of `docs/guide.md` into standalone pages under `docs/guide/recipes/` (`bills-and-invoices.md`, `filings-and-closes.md`, `matching-payees.md`, `exporting.md`, and `mercury.md`), leaving `docs/guide.md` with core principles, UI linking, and a table of contents linking to each recipe.
+- Added "What belongs in the books, and what belongs with you": when to derive from SQL history, store row facts in `metadata`, or keep bookkeeping policies and workflows in the agent's own memory or workspace.
+- Added "Matching feed lines to counterparties": an example SQL pattern for deriving repeat bank payees from linked `feed_line` history, plus pitfalls like shared payment rails and noisy store/order descriptors.
+- Added "Checkpoints": use cases (tax returns, audited financial statements, lender/board packages, partner distributions, and plain commit bookmarks without `throughDate`) and how to use `GET /checkpoints/<id>` for opening-balance bridges.
+- A part on documents, links, bills and invoices: when to track vendor invoices through `Liabilities:Accounts-Payable` with `link` vs. cash-basis `document` metadata, SQL queries for open bills and billed-vs.-paid tables, cash-basis attribution across year-end, and other patterns with `link`.
+- Added "Exporting and backups": when to use SQLite (`GET /export`) vs. Beancount (`GET /ledgers/<id>/beancount`), and to write exports straight to a file.
+
+### Fixed
+
+- A `create_*` mutation with `ifAbsent: true` whose unique metadata matches an existing row in another structural scope is now refused 400 (with `table`, `rowId`, and the row's scope in `data`) instead of silently skipping and binding tempids to another ledger's row: accounts, transactions, lines, feeds (when given an account, including when the matched feed has no account yet), checkpoints (including ledger-scoped vs. realm-level), and links (when given lines) in another ledger; feed lines in another feed; and ledgers with a different name. Same-scope retries still skip as before.
+- Transactions must balance to zero per ledger and currency (not only across the transaction as a whole), enforced on `create_transaction`, `update_transaction`, `update_line` and undo.
+- The five root accounts (`Assets`, `Liabilities`, `Equity`, `Income`, `Expenses`) are created as placeholders (`is_placeholder = 1`), can't be made non-placeholders, and can't hold lines. Books made before are migrated when this version starts on them, and their roots' `is_placeholder` becomes 1.
+- The UI answers 404 for a report's link with anything after its dates and unit, such as
+  `/ui/ledgers/1/income/2026/months/missing`, which went to the report without it.
+- A link to one of the pages you can link to, written under `/ui/at/<commit>/` with leading zeros in
+  the commit number, as in `/ui/at/003/ledgers/1/lines`, goes to the link without them.
+- Filtering a list of lines keeps the order it was in.
+- The UI's `text/<words>` filter of a list of lines finds `%` and `_` in memos as the characters they
+  are, as it does in counterparties' names and accounts' paths: `text/50%25` finds the memos that
+  hold `50%`. Before, they stood for any characters, so that `text/%25` listed every line.
+- `create_metadata_key` takes `id`, a tempid, as every other mutation that creates a row does, and
+  the answer's `ids` gives the key's id. Before, it was refused 400 with "Unknown field".
+- The server refuses to start with an option it doesn't know, an option without its value, or a
+  `--port` that isn't a number from 0 to 65535, and says which. Before, it ignored the first two and
+  started on its defaults, and failed on the port with a Java error.
+- A create with `ifAbsent` whose metadata gives values for several unique keys, of which some name
+  a row and some name none, is refused 400, as the documentation says. Before, it was skipped as
+  already there, and the values that named no row were not kept.
+- A mutation that names an account by `accountId` and also gives a `ledgerId` is refused 400 unless
+  the account is in that ledger. Before, the `ledgerId` was ignored, so a request naming another
+  ledger, or one that doesn't exist, changed or deleted the account anyway.
+- An undo that would leave a checkpoint with a `ledger_id` whose ledger did not exist at its
+  `commit_id` is refused 409, with the conflict reason `checkpoint-ledger-not-at-commit`, as
+  `create_checkpoint` and `update_checkpoint` refuse one.
+
 ## 0.18.0 (2026-11-24)
 
 The jar is `exobooks-0.18.0.jar`. The numbers 0.17.0 and 0.17.1 have no jar: they changed only the
