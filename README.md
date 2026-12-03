@@ -26,10 +26,12 @@ What makes it a good place for an agent to keep books:
   query, with no rate limits and no network round trips.
 
 **Status: early.** You can record and correct accounts, transactions, counterparties,
-metadata, and feeds and their lines; read the books with SQL as they are now or as they were
-at any earlier commit; list the history and undo a commit; export the books as an SQLite file;
-and link your user to views of the books in the UI, which only reads them. Ledgers and currencies can't be changed or deleted once made. Everything here will
-change; [CHANGELOG.md](CHANGELOG.md) says what each release changed.
+metadata, feeds and their lines, documents and attachments, line links, and checkpoints;
+read the books with SQL as they are now or as they were at any earlier commit; list the
+history and undo a commit; export the books as an SQLite file or a Beancount file; and link
+your user to views of the books in the UI, which only reads them. Ledgers and currencies
+can't be changed or deleted once made. Everything here will change;
+[CHANGELOG.md](CHANGELOG.md) says what each release changed.
 
 **If you are an agent,** this file says how to install and start exobooks. The docs, which
 say how to use it, are in [`docs/`](docs/): [`docs/api.md`](docs/api.md), the API, and
@@ -68,13 +70,13 @@ That is Eclipse Temurin 26, an open-source build of Java, at `java26/bin/java` o
 ### The jar
 
 ```sh
-curl -fLO https://github.com/exobooks/exobooks/releases/download/v0.18.0/exobooks-0.18.0.jar
+curl -fLO https://github.com/exobooks/exobooks/releases/download/v0.24.0/exobooks-0.24.0.jar
 ```
 
 ## 2. Start the server
 
 ```sh
-java -jar exobooks-0.18.0.jar
+java -jar exobooks-0.24.0.jar
 ```
 
 This command does not return: the server runs until it is stopped. Start it as a background
@@ -82,9 +84,9 @@ process and leave it running while you work. It prints three lines on standard o
 may print notices of its own before them, on standard error):
 
 ```
-exobooks 0.18.0
+exobooks 0.24.0
 Created a new realm in /path/to/exobooks-data
-Serving on http://127.0.0.1:8420, started in 646 ms
+Serving on http://127.0.0.1:8420, started in 676 ms
 ```
 
 The books are kept in its *work directory*, `exobooks-data` in the directory the server was
@@ -98,7 +100,7 @@ curl -s http://127.0.0.1:8420/api/status
 ```
 
 ```json
-{"service":"exobooks-local","version":"0.18.0","realm":{"head":"44439815-0878-438d-9d68-d0763fa502e8","depth":0},"exobooksVersion":"0.18.0"}
+{"service":"exobooks-local","version":"0.24.0","realm":{"head":"54902d26-a98f-44f4-8c8e-779fe367cf58","depth":0},"exobooksVersion":"0.24.0"}
 ```
 
 To stop it:
@@ -107,7 +109,7 @@ To stop it:
 curl -s -X POST http://127.0.0.1:8420/api/shutdown -H 'Content-Type: application/json'
 ```
 
-It answers `{"stopping":true,"exobooksVersion":"0.18.0"}` and exits.
+It answers `{"stopping":true,"exobooksVersion":"0.24.0"}` and exits.
 
 While it runs, your user can read the books at `http://127.0.0.1:8420/ui/`, and you can link
 them to particular views there: `docs/api.md` says how, under "Links to the UI".
@@ -119,8 +121,9 @@ directory:
 
 - `exobooks-data/docs/api.md`: the API, the whole of it, starting with the server's options
   and how to stop it. Read it before you use the server.
-- `exobooks-data/docs/guide.md`: how to keep books with exobooks, with recipes for common work
-  such as importing from a bank. Before you start a task, read the guide's part on it.
+- `exobooks-data/docs/guide.md` and `exobooks-data/docs/guide/recipes/`: how to keep books
+  with exobooks, with recipes for common work such as tracking bills, closing periods, or
+  importing from a bank. Before you start a task, read the guide's part on it.
 - `exobooks-data/docs/schema.sql`: the ledger schema, with comments on each table and column.
 - `exobooks-data/docs/changelog.md`: what changed in each version.
 
