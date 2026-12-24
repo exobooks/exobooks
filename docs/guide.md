@@ -1,47 +1,74 @@
 # Keeping books with exobooks
 
-How to do bookkeeping well with exobooks: how it is meant to be used, recipes for common work, and how to work with particular banks. The API documentation says what each call does, and you can rely on it. This guide is advice: how to use the calls well. When you have a good reason to work differently, do.
-
-Before you start a task listed under "Recipes" below, read that page first.
+How to use exobooks' data model and primitives well, plus quirks of specific banks. The [API documentation](api.md), [core documentation](api/core.md), and [helpers documentation](api/helpers.md) are the contract; this guide is non-contractual advice. Before starting a task listed under "Recipes" below, read that page first.
 
 ## What belongs in the books, and what belongs with you
 
-exobooks is the ledger, not the bookkeeper. It holds **what happened** and the source evidence behind it; **how to decide what to write next** lives with you, in whatever memory facility you have — a filesystem, a git repository, or your environment's built-in agentic memory.
+exobooks is the ledger, not the bookkeeper. It holds **what happened** and source evidence; **how to decide what to write next** lives in your own memory or workspace.
 
-When deciding whether to store something in the realm or keep it in your own memory:
-
-1. **Derivable from the books — query it, don't store it.** Repeat bank-payee-to-counterparty mappings (from linked `feed_line` history), a payee's usual expense account (from past `line`s), running balances, and unpaid remainders are already in the ledger. Storing a second copy in metadata only creates something that drifts out of sync.
-2. **A fact about a row that any reader of the books needs — store it in `metadata` (or attach a `document`).** External source IDs (`mercury.transactionId`, `qbo.id`), account numbers, institution details, invoice numbers, or a short note clarifying a specific row belong in the realm so any future session, another agent, or a SQLite export has them.
-3. **Policy, judgment, or workflow — keep it in your own memory or workspace.** Rules about which payees get a counterparty, capitalization thresholds, materiality guidelines, categorization playbooks, approval habits, bank-fetch scripts, and real-world follow-up tasks belong with you rather than in realm metadata.
+1. **Derivable from the books — query it, don't store it.** Repeat bank-payee-to-counterparty mappings (from `feed_line` → `line_feed_line` → `line.counterparty_id`), a payee's usual expense account, running balances, and unpaid remainders are already in the ledger.
+2. **A durable fact about a row any reader needs — store it in the realm.** Put account boundaries in `account.description`; put external source IDs (`mercury.transaction-id`, `qbo.id`), account numbers, institution details, invoice numbers, or row-specific clarifications in `metadata` or attached `document`s so another session, agent, or SQLite export has them.
+3. **Policy, judgment, or workflow — keep it with you.** Categorization playbooks, capitalization thresholds, approval habits, bank-fetch scripts, and follow-up tasks belong in your workspace or memory, not realm metadata.
 
 ## Scoping unique metadata keys
 
-A metadata key declared `"unique": true` is unique across the whole **realm** — across every ledger, feed, and table, not per ledger. Many external systems number each company, bank account, vendor, or CSV file on its own (two QuickBooks companies both have `Account.143`, `Purchase.6`, and `Vendor.12`; two bank accounts both have check `#1001`; two vendors both send invoice `#104`).
+Custom metadata keys should be namespaced (`<namespace>.<key>`, e.g., `bill.ref`, `mercury.transaction-id`); `exobooks.` is reserved for keys exobooks defines ([Metadata, and importing safely](api/core.md#metadata-and-importing-safely)).
 
-Two patterns keep those ids apart without needing ledger-scoped keys:
+A metadata key declared `"unique": true` is unique across the **whole realm** — every ledger, feed, and table — not per ledger. When external systems number rows independently (two QuickBooks companies both have `Purchase.6` and `Vendor.12`), keep IDs apart in one of two ways:
 
-1. **Scope the value (one key, prefixed values):** store `<scope>/<id>` under a shared key — for example `qbo.id` = `"<company-id>/Purchase.6"`, `bill.ref` = `"acme:104"`, or `csv.row` = `"checking-2026-10/1"`. This keeps cross-ledger queries on a single key (`WHERE mk.name = 'qbo.id'`) and works for any granularity (company, account, vendor, file). The tradeoff is that `metadata` stores at most one value per key per row, so a shared `counterparty` used by two companies (such as one `"Home Depot"` row) cannot hold both companies' vendor ids under a single `qbo.id` key.
-2. **Scope the key name (one unique key per external source):** declare a separate unique key per source — for example `qbo.<company>.id` = `"Purchase.6"` — and keep the source's raw ids verbatim. This lets a single shared `counterparty` row carry ids from multiple companies at once (`qbo.companyA.id = "Vendor.12"` and `qbo.companyB.id = "Vendor.47"`) and lets a second company join a realm without rewriting an earlier company's metadata values. The tradeoff is that cross-ledger queries across sources filter by a prefix (`mk.name LIKE 'qbo.%.id'`).
+1. **Scope the value (one key, prefixed values):** e.g. `qbo.id` = `"<company-id>/Purchase.6"`. Simple cross-ledger queries, but a shared `counterparty` row (which has no `ledger_id`) can only hold one value per key, so it cannot carry two companies' vendor IDs under one `qbo.id` key.
+2. **Scope the key name (one unique key per source):** e.g. `qbo.<company>.id` = `"Purchase.6"`. Keeps raw IDs verbatim and lets one shared `counterparty` carry IDs from multiple companies at once.
 
-Pay special attention to **counterparties**: because counterparties belong to the realm and have no ledger, the server cannot reject a cross-company collision on `create_counterparty` by ledger. Scoping the value or key is what keeps two companies' `Vendor.12` apart.
+## Pending transactions
+
+`feed_line` has no pending flag and statements list only posted transactions, so exclude pending transactions before writing feed lines or importing into the ledger.
+
+## What isn't known yet
+
+Every ledger comes with a sixth root, `Unknown` ("The books", in the API documentation). Put unknown sides of imported transactions under it (such as `Unknown:Uncategorized`) rather than guessing a category or using an account under `Expenses`: the UI and reports treat `Unknown` as a separate section. Give each unknown item its own line — unresolved work is the **count** of lines under `Unknown`, not their net sum. See [Uncategorized transactions, transfers, and unexplained differences](guide/recipes/uncategorized-transactions.md).
+
+## When it happened, and when the bank posted it
+
+A ledger line's `date` is when the event happened in the books' calendar; a feed line's `postedOn` is the institution's statement day in the institution's calendar. Core mutations never convert instants to dates (`import-feed-lines` performs that conversion given an explicit `timeZone`, below). A feed line stores what its source gave (`transactedOn`, `transactedAt`, `postedAt`, `postedOn`): when a source gives only `postedAt` with no posting date, derive the required `postedOn` from `postedAt` in the **institution's** calendar (not the ledger's time zone), whereas if a source gives only `transactedAt`, leave `transactedOn` null.
+
+Exobooks stores no time zone in the schema, and no core call takes one. Keep a ledger's default IANA time zone (e.g., `America/Los_Angeles`) in your workspace or ordinary ledger metadata (`books.time-zone`) so period cutoffs stay consistent across sessions; ask your user if unknown. When inheriting books with no recorded zone, compare `at` with `date` on existing lines as a fallback. The write helper [`import-feed-lines`](api/helpers/import-feed-lines.md) accepts `timeZone` explicitly and applies the four-step dating rule: `transactedOn`, else day of `transactedAt`, else day of `postedAt`, else `postedOn` (and sets `line.at` to the matching instant if present).
+
+Write `transactedAt` or `postedAt` only when the source provides an actual time of day, never a synthetic midnight like `00:00:00Z` (converting synthetic UTC midnight into a western zone shifts lines backward by a day). Write `transactedOn` or `transactedAt` only when the source's date is genuinely when the event happened (e.g., a card charge date), not when a payment was scheduled, entered, or approved; when unsure what a source date means, leave both null.
+
+Because `line.date` can differ from `postedOn` (late-posting card charges, or UTC bank postings late in the day in the Americas), a reconciled account's book balance on a statement's `endsOn` need not equal the statement's `closingBalance`. Don't move `line.date` to force them to match; use statement membership (`line.statement_id`) and the statement's `bridge` ([Reconciling bank, card, and vendor statements](guide/recipes/reconciling-statements.md)).
+
+## When someone else may change the books while you work
+
+Another session, another agent, or a bank integration can commit between your read and your write. Where a write depends on what you just read (reconciliation, user-approved edits, splits, recategorizations, undos), use `expectedHead`:
+
+1. Take `commit` from your first read and pass it to every subsequent read (`?commit=<id>` on helpers, `GET /export`, `GET /documents/<id>/content`; `"commit"` in `POST /query`) so all reads see one snapshot. (`GET /commits` and `GET /commits/<id>` read history and refuse `commit`.)
+2. Send that commit as `expectedHead` on both any dry run (using `queriesAfter` to read post-commit figures from the dry run) and the final commit.
+3. On 409 with `data.head`, inspect commits since yours; if none affect your write, retry with `data.head`, otherwise re-read from there.
+
+Skip `expectedHead` on pure `ifAbsent` imports so a timed-out request can be retried verbatim (with `expectedHead`, retrying after an already-committed timeout returns 409). That requires every created row to be findable on retry by natural key or a unique metadata key — notably `create-feed`, which has no natural key and creates a duplicate feed if retried without a unique metadata key.
 
 ## Showing your user the books
 
-You can link your user to pages of exobooks' UI (the API documentation, under "Links to the UI"). Link where your user would otherwise read a table you pasted, or take your word for what you did:
+Link your user to exobooks' UI ("Links to the UI", in the API documentation) whenever it beats pasting a table or asking them to take your word for a change:
 
-- After commits your user should check, link to what they changed, `/changes/<n>..<m>`, rather than describing each change.
-- When you ask your user about some transactions, link to them, `/transactions/<id>,<id>`, or mark them among their account's lines, `/accounts/<id>/<dates>/marked/<id>,<id>`, so that your user sees them beside what came before and after.
-- When you report a figure, link to the lines or the statement behind it, so that your user can check it.
+- After commits to review, link to `/changes/<n>..<m>`.
+- When asking about transactions, link to `/transactions/<id>,<id>` or mark them in context with `/accounts/<id>/<dates>/marked/<id>,<id>`.
+- When reporting a figure, link to the underlying lines or report.
+- After reconciling or asserting balances, link to `/accounts/<id>/statements` or `/statements/<id>` (and `/ledgers/<id>/accounts` for checked-through dates).
+- When you find or leave a problem (an untrue assertion, stranded line, or unexplained statement bridge), link to `/problems` and say what resolves it.
 
 ## Recipes
 
 ### Bookkeeping
 
-- [Bills, invoices, and receipts](guide/recipes/bills-and-invoices.md): tracking vendor bills and customer invoices (with or without AP/AR), attaching source PDFs, partial payments, bundled wires, refunds, split orders, prepaids, and cash-basis year-end reporting.
-- [Tax filings, audits, and period closes](guide/recipes/filings-and-closes.md): pinning the books as filed for tax returns, audits, lender or board packages, distributions, and pre-cleanup snapshots, getting warned on prior-period edits, and producing an accountant's opening-balance bridge.
-- [Matching bank payees to vendors and customers](guide/recipes/matching-payees.md): resolving bank transaction descriptions from past bookkeeping history, and handling shared payment rails (Venmo, PayPal, Zelle) and noisy card descriptors.
-- [Exporting and backups](guide/recipes/exporting.md): taking full SQLite backups of the books or exporting a ledger to Beancount for git diffs, search, or Fava.
+- [Bills, invoices, and receipts](guide/recipes/bills-and-invoices.md): modeling AP/AR, partial payments, bundled wires, and cash-basis attribution with `link` and `document`.
+- [Dimensions, classes, departments, and tags](guide/recipes/dimensions-and-tags.md): facet roots, exclusive vs. multivalued trees, recategorization, non-double-counting SQL roll-ups, and historical org-chart queries.
+- [Tax filings, audits, and period closes](guide/recipes/filings-and-closes.md): pinning commits with checkpoints, pairing `commit` and `throughDate`, opening-balance bridges, and tracking post-filing overrides.
+- [Uncategorized transactions, transfers, and unexplained differences](guide/recipes/uncategorized-transactions.md): `Unknown` sub-accounts, unique-key placement for `merge-transactions`, two-feed transfers, statement discrepancies, and custom reports.
+- [Reconciling bank, card, and vendor statements](guide/recipes/reconciling-statements.md): statement totals and refund signs, feedless reconciliation, single-commit dry-run bridges, when to assert a card's balance, stranded lines, bank restatements, and opening-balance cutoffs.
+- [Pinning a balance you have checked, and what to do when a write would move it](guide/recipes/checked-balances.md): `basisStatementId` vs. `note`, resolving `balance-assertion-untrue` 409s, bisecting untrue assertions across commits, and assertions vs. checkpoints.
+- [Exporting and backups](guide/recipes/exporting.md): SQLite backups vs. Beancount exports, binary `bigdec` caveats, and checking problems at the export commit.
 
 ### Banks
 
-- [Mercury](guide/recipes/mercury.md): importing checking, savings, IO card, and treasury accounts directly from Mercury's read-only API, handling failed-payment returns and monthly statements, and avoiding duplicates with Plaid.
+- [Mercury](guide/recipes/mercury.md): why Mercury's REST API beats Plaid, read-only tokens, endpoints and status mapping (including failed-payment returns), statement quirks, and deduplicating against Plaid.

@@ -1,6 +1,6 @@
 # Exporting and backups
 
-Always write an export straight to a file (`curl -s ... -o <path>`) rather than reading it into your context.
+Write exports straight to a file (`curl -s ... -o <path>`) rather than reading them into your context. Neither export carries `untrueBalanceAssertions`, so check `GET /helpers/problems?commit=<id>` (`api/helpers/problems.md`) at the export's commit before reporting from it.
 
-- **Backups and full copies:** use `GET /export` (SQLite). It holds every ledger, feed, feed line and metadata value in the realm at one commit (though not the commit history). Note that amounts are binary bigdecs, so plain `sqlite3` can't sum them without decoding.
-- **Diffing in git, searching, or viewing in Fava / Beancount tools:** use `GET /ledgers/<id>/beancount`. It is deterministic per commit and passes `bean-check`, but it is not a full backup: it exports one ledger and omits feeds, documents, attachments, links, commit history, and JSON object/array metadata.
+- **Exporting to [SQLite](https://sqlite.org/):** call `GET /export` ("The export: `GET /export`", in the core's documentation). Includes every table of the realm at one commit, but omits commit history; amounts are binary bigdecs, so plain `sqlite3` cannot sum them without decoding.
+- **Exporting to [Beancount](https://beancount.github.io/):** call `GET /helpers/export/beancount?ledgerId=<id>` (`api/helpers/export/beancount.md`). Exports one ledger deterministically per commit and passes `bean-check`, but omits feeds, documents, links, checkpoints, statements, balance assertions, and commit history, so it is not a full backup.

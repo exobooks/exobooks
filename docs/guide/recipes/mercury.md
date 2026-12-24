@@ -1,93 +1,78 @@
 # Mercury
 
-What this page says of Mercury's API was last checked against Mercury on 2026-11-24.
+What this page says of Mercury's API was last checked against Mercury on 2026-12-12.
 
 **If your user banks at Mercury, read Mercury's own API, not Mercury through Plaid.** Mercury's API has everything Plaid gives for a Mercury account except Plaid's categories, and much that Plaid's format drops:
 
 - **Who made each card charge.** Each card transaction has the `cardId` of the card it was made on, and `GET /cards` gives each card's holder (`nameOnCard`). Plaid gives one account for all of a company's cards, and no card or cardholder on any transaction. Mercury's statements show only each card's last four digits, so the API is the only place the cardholder's name appears.
-- **Failed payments.** A payment that posted and was then returned is one transaction in Mercury's API, with `status` `failed` and both `postedAt` and `failedAt`. Through Plaid, such a payment has been seen to arrive as its return alone, without the debit it reverses. That is income that never happened, and an account that won't reconcile to its statement.
-- **The kind of each transaction.** `kind` says whether it was a card charge, an ACH, a wire, a check or a transfer between the user's own accounts.
-- **Mercury's ids.** A transaction's `id` is Mercury's own. Plaid's ids are Plaid's, and change when the user's login is connected to Plaid again.
-- **The user's notes and receipts.** These are `note`, `externalMemo` and `attachments`.
-- **Statements that say which transactions they cover.** Each statement gives its period, its ending balance, and the ids of the transactions on it (below, under "Statements").
-
-Plaid's copy of a Mercury account keeps the dates and the times to the second, and the description and counterparty, so a Plaid feed is usable when there's nothing better. But it can't be imported blindly.
+- **Failed payments.** A payment that posted and was then returned is one transaction in Mercury's API, with `status` `failed` and both `postedAt` and `failedAt`. Through Plaid, such a payment has been seen to arrive as its return alone, without the debit it reverses — producing phantom income and a statement that won't reconcile.
+- **The kind of each transaction.** `kind` distinguishes card charges, ACH, wires, checks, and internal transfers.
+- **Mercury's ids.** A transaction's `id` is Mercury's own (Plaid's IDs change if the login is reconnected).
+- **The user's notes and receipts:** `note`, `externalMemo`, and `attachments`.
+- **Statements that list their transaction ids:** period, ending balance, and exact covered transaction IDs ("Statements", below).
 
 ## Getting access
 
-Mercury's API is reached with a token that the user creates in Mercury's dashboard, one for each Mercury organization, since each organization is a separate login. Ask the user to create one:
+Mercury uses a per-organization API token created by an org admin under Settings → API Tokens. Always request a **Read Only** token (shown once on creation; never ask for read-and-write). Send it as `Authorization: Bearer <token>` to `https://api.mercury.com/api/v1/...` (no IP allowlist needed for read-only). Keep it out of the books and logs. Mercury deletes tokens unused for 45 days (emailing admins a week prior).
 
-1. Log in to Mercury as the organization.
-2. Go to Settings, then API Tokens, and choose "Create an API token". Only an admin of the organization sees this option.
-3. Choose **Read Only**. A read-only token can read everything an import needs, and can't move money. Never ask for a read-and-write token for bookkeeping.
-4. Copy the token at once: Mercury shows it only once.
-
-Keep the token where the user wants their secrets kept, such as a file only they can read, and never write it into the books or a log. Send it as `Authorization: Bearer <token>` to `https://api.mercury.com/api/v1/...`. A read-only token needs no IP allowlist. Mercury deletes a token that hasn't been used in 45 days, after emailing the organization's admins a week before. Books kept up monthly use it often enough. If one has been deleted, ask for a new one.
-
-Mercury's MCP server (`https://mcp.mercury.com/mcp`) is another way in, if your environment can connect to it, with its `read` scope. It suits looking things up. For importing hundreds of transactions, the REST API is better: what it returns goes straight into your requests to exobooks, not through your context.
+Mercury's MCP server (`https://mcp.mercury.com/mcp`, `read` scope) works for ad-hoc lookups, but use the REST API for bulk imports so payloads don't pass through your context.
 
 ## Accounts and feeds
 
-Mercury lists an organization's accounts at three addresses, each with its own transactions:
+Mercury exposes checking/savings, IO credit cards, and Treasury under separate endpoints:
 
-| Accounts | List | Transactions |
-|---|---|---|
-| Checking and savings | `GET /accounts` | `GET /account/{id}/transactions` |
-| The IO card account (all of the company's cards) | `GET /credit` | `GET /account/{id}/transactions` |
-| Treasury | `GET /treasury` | `GET /treasury/{id}/transactions`, in a shape of its own |
+| Accounts | List | Transactions | Statements |
+|---|---|---|---|
+| Checking and savings | `GET /accounts` | `GET /account/{id}/transactions` | `GET /account/{id}/statements` |
+| The IO card account (all of the company's cards) | `GET /credit` | `GET /account/{id}/transactions` | `GET /credit/{id}/statements` |
+| Treasury | `GET /treasury` | `GET /treasury/{id}/transactions` (different shape) | `GET /treasury/{id}/statements` |
 
-Make one feed for each Mercury account, with Mercury's account id under a unique key, so that the next import finds it again with `ifAbsent`. Associate the feed with its ledger account with `update_feed`, once you know which account it is:
+Make one feed per Mercury account with Mercury's account ID under a unique metadata key so re-imports find it with `ifAbsent`, then associate it with its ledger account via `update-feed`:
 
 ```json
-{"exobooksVersion": "0.24.0", "mutations": [
-  {"type": "create_currency", "code": "USD", "description": "US dollar", "ifAbsent": true},
-  {"type": "create_metadata_key", "name": "mercury.accountId", "unique": true, "description": "Mercury's id for the account a feed is of", "ifAbsent": true},
-  {"type": "create_metadata_key", "name": "mercury.transactionId", "unique": true, "description": "Mercury's id for the transaction a feed line is, or for its return", "ifAbsent": true},
-  {"type": "create_metadata_key", "name": "mercury.cardholder", "description": "Who holds the Mercury card a charge was made on", "ifAbsent": true},
-  {"type": "create_feed", "id": "checking", "displayName": "Mercury Checking ••4417", "ifAbsent": true,
-   "metadata": {"mercury.accountId": "5b3e1f2a-0000-4c1d-9e8f-123456789abc"}}
+{"exobooksVersion": "0.67.5", "mutations": [
+  {"type": "create-currency", "code": "USD", "description": "US dollar", "ifAbsent": true},
+  {"type": "create-metadata-key", "name": "mercury.account-id", "unique": true, "description": "Mercury's id for the account a feed is of", "ifAbsent": true},
+  {"type": "create-metadata-key", "name": "mercury.transaction-id", "unique": true, "description": "Mercury's id for the transaction a feed line is, or for its return", "ifAbsent": true},
+  {"type": "create-metadata-key", "name": "mercury.cardholder", "description": "Who holds the Mercury card a charge was made on", "ifAbsent": true},
+  {"type": "create-feed", "id": "checking", "displayName": "Mercury Checking ••4417", "ifAbsent": true,
+   "metadata": {"mercury.account-id": "5b3e1f2a-0000-4c1d-9e8f-123456789abc"}}
 ]}
 ```
 
 ## Importing transactions as feed lines
 
-Read each account's transactions with `GET /account/{id}/transactions?start=YYYY-MM-DD&limit=500&offset=<n>`, and page with `offset` until a page has fewer than 500. Always give `start`: without it, Mercury gives only the last 30 days. For a first import, give the first day of the period the books are to cover. Write each transaction Mercury has posted as a feed line:
+Fetch `GET /account/{id}/transactions?start=YYYY-MM-DD&end=YYYY-MM-DD&limit=500&offset=<n>` in **30-day date windows** for multi-year backfills, paging `offset` within each window until a page has fewer than 500 items. Unbounded `offset` pagination across high-volume accounts (such as IO credit cards) fails with HTTP 500 once `offset` grows large. **Always pass `start`**: without it, Mercury returns only the last 30 days. Mercury returns instants only (no calendar days):
 
-- **`date`** is the date of `postedAt`, in UTC. Mercury's statements run from midnight to midnight UTC, so a line dated this way falls in the statement that lists it.
-- **`amount`** is Mercury's `amount` as it is. Mercury's sign is already the books' sign, for the card account as for checking: positive for money into a bank account, negative for a charge on a card, and positive for a payment to the card.
-- **`memo`** is `counterpartyName`, with `bankDescription` after it if it says more.
-- **`record`** is Mercury's transaction whole.
-- **`metadata`** has `mercury.transactionId`, the transaction's `id`, so that the import can be run again safely with `ifAbsent`. For a card charge, also give `mercury.cardholder`, the `nameOnCard` of the card whose `id` is the transaction's `cardId`, from `GET /cards`.
+- **`postedOn`** is the UTC date of `postedAt`, and **`postedAt`** is `postedAt`. Mercury's statements run midnight-to-midnight UTC, so UTC `postedOn` matches statement periods (except card autopay, below).
+- **`transactedAt`** is `createdAt` for card charges only (`kind == "creditCardTransaction"`), leaving **`transactedOn`** null. Leave both null for all other kinds (`createdAt` on outgoing payments can be when scheduled/entered).
+- **`amount`** uses Mercury's sign directly (already matches exobooks' sign for both checking and IO card).
+- **`memo`** is `counterpartyName` (plus `bankDescription` if it adds detail); **`record`** is the raw transaction JSON.
+- **`metadata`** holds `mercury.transaction-id` (and `mercury.cardholder` from `GET /cards` for card charges).
 
-Which transactions become feed lines, by `status`:
+Mapping by `status`:
 
 | `status` | What to write |
 |---|---|
 | `sent` | One feed line. |
-| `pending` | Nothing yet: its amount can change before it posts. The import after it posts writes it. |
-| `failed`, with a `postedAt` | Two feed lines, since the bank's statement has both: the debit, dated at `postedAt`, with the transaction's `id`; and its return, dated at `failedAt`, with the opposite amount and `<id>:return` as its `mercury.transactionId`. They sum to zero. |
-| `failed` with no `postedAt`, `cancelled`, `blocked` | Nothing: the money never moved. A declined card charge is one of these. |
-| `reversed` | Not yet seen. Check the statement before writing it. |
+| `pending` | Nothing yet. |
+| `failed`, with a `postedAt` | Two feed lines (statements show both): the debit at `postedAt` with `id`, and its return at `failedAt` with opposite amount and `<id>:return` as `mercury.transaction-id`. |
+| `failed` with no `postedAt`, `cancelled`, `blocked` | Nothing (money never moved; includes declined card charges). |
+| `reversed` | Not yet seen; check the statement before writing. |
 
-When you import a feed line into the books, give the ledger line `at`, the time the line is dated by, as well as the date: Mercury's `postedAt`, or `failedAt` for a return.
+Import the feed lines with `import-feed-lines` (`api/helpers/import-feed-lines.md`) and your ledger's `timeZone` — don't date ledger lines from UTC `postedOn`, which shifts late-afternoon Americas transactions to the next day.
 
-To bring an account up to date later, read again from a week before the start of the first statement period you haven't reconciled, and write with `ifAbsent`, so that what's already there is skipped. The week is there because Mercury doesn't say which of a transaction's dates `start` filters on, and a charge made at the end of one period can post in the next. A payment can fail weeks after it posted, when it is out of that range, so also read `GET /account/{id}/transactions?status=failed&start=<the first day of the books>`, and write the return of each one that has a `postedAt`, with `ifAbsent`: a return already written is skipped.
+For incremental updates, re-fetch from one week before the first unreconciled statement period (Mercury doesn't document which date `start` filters on) with `ifAbsent`, **and** query `GET /account/{id}/transactions?status=failed&start=<first day of books>` because a payment can fail weeks after posting.
 
-The treasury account's transactions have `id`, `amount`, `balance`, `description`, `type` and `canonicalDay`. Use `canonicalDay` as the date. Before relying on the sign of its amounts, check it against the account's balance.
+Treasury transactions return `id`, `amount`, `balance`, `description`, `type`, and `canonicalDay` (no instant): use `canonicalDay` for `postedOn` and `date`, and verify sign against `balance` before importing.
 
 ## Statements
 
-`GET /account/{id}/statements?start=YYYY-MM-DD&end=YYYY-MM-DD` gives a checking or savings account's monthly statements, for at most three months a call:
-
-- `startDate` and `endDate`, in UTC.
-- `endingBalance`.
-- `transactions`, the ids of the transactions the statement covers.
-- `downloadUrl` (or `GET /statements/{id}/pdf`), the PDF, which is the document the bank issued.
-
-So which feed lines a statement covers is not a guess: they are the lines dated within its period, and the ids it lists let you check them, transaction by transaction. A failed payment's debit belongs to the statement whose period has its `postedAt`, and its return to the one whose period has its `failedAt`. Usually that is one statement, which lists the payment once and counts both lines. When the return falls in the next period, the debit counts in one statement and the return in the next, and Mercury doesn't say whether the next lists the payment's id too. The amounts of the lines a statement covers, added to the previous statement's ending balance, give this one's.
-
-The card account's statements are at `GET /credit/{id}/statements`, with the same fields, its starting balance as well (`details.accountDetails.startingBalance`), and what is owed as a negative balance. It gives at most 100 statements a call (`limit`), newest first, and `page.nextPage` leads to the next page. If it doesn't answer for the user's token, ask the user for the card's statements from Mercury's dashboard. The treasury account's statements are on neither endpoint.
+- **Checking/savings:** `GET /account/{id}/statements?start=YYYY-MM-DD&end=YYYY-MM-DD` (max 3 months per call) returns `startDate`/`endDate` (UTC), `endingBalance`, `transactions` (covered IDs), and `downloadUrl` (or `GET /statements/{id}/pdf`). For a failed payment, `transactions` lists only the base transaction ID once without a separate entry for its reversal: when reconciling from `transactions`, also include any `<id>:return` feed line whose `postedOn` falls within `startDate..endDate`. If the debit and return span two statements, each leg belongs to the statement covering its timestamp (`postedAt` vs `failedAt`); Mercury doesn't document whether the second statement repeats the base ID.
+- **IO card:** `GET /credit/{id}/statements` works with a read-only token (no browser scraping needed), returning cycles with `startDate`, `endDate`, `endingBalance`, `details.accountDetails.startingBalance`, and PDF download links (paginated via `limit` up to 100 and `page.nextPage`; owed balances are negative). Every card transaction carries `creditAccountPeriodId`, which deterministically groups card transactions into statement cycles. **Known Mercury API quirk (seen Dec 2026):** this endpoint can return 200 while omitting middle months that exist as PDFs in Mercury's dashboard — verify period continuity and ask the user for missing PDFs from the dashboard. **Known PDF sign quirk:** Mercury IO PDFs have flipped printed charge and payment signs between months (e.g., negative charges in earlier months, positive charges in later months), so verify each statement's printed sign convention from its items and balances rather than assuming one convention across history.
+- **Card autopay cutoff and June 2026 PDF transition:** Monthly card autopay can post just after `00:00 UTC` on the 1st (so `postedOn` is the 1st) while the prior month's PDF lists it at month-end. In June 2026, Mercury also redesigned IO card PDFs: through May 2026, PDFs printed the 5th-of-month autopay at the bottom of the closing cycle (closing balance zero); from June 2026 onward, PDFs print the closing balance before autopay and show the autopay on the *following* cycle's PDF; and in the May → June 2026 transition month, Mercury printed the June 5 autopay on **both** PDFs. Assign each autopay line to only one statement (shifting post-May-2026 autopays forward onto the following statement so cycles chain continuously without double-counting the transition payment), and reconcile card statements against the PDF rather than `postedOn` alone ([Reconciling bank, card, and vendor statements](reconciling-statements.md)).
+- **Treasury:** `GET /treasury/{id}/statements` works with a read-only token and returns statement documents with `downloadUrl` (no browser scraping needed); filter to `documentType == "MonthlyStatement"`.
 
 ## If the user also has a Plaid connection to Mercury
 
-This applies to any feed of a Mercury account that came from Plaid, whoever wrote it. Don't import both: the same transactions would come twice, with different ids. If a Plaid feed of a Mercury account already has imported lines, match them to Mercury's transactions by amount and Plaid's `datetime`, which equals Mercury's `postedAt` to the second. If the user wants to stay on Plaid, look for credits that reverse a debit the feed doesn't have, and check each feed's lines against the balance Plaid reports.
+Don't import both feeds for the same account. If a Plaid feed of a Mercury account already has imported lines, match them to Mercury's transactions by amount and Plaid's `datetime` (equals Mercury's `postedAt` to the second). If staying on Plaid, check for orphan return credits missing their original debit and verify against Plaid's reported balance.
