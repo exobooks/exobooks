@@ -30,7 +30,7 @@ counterparties, facets, metadata, feeds and their lines, documents and attachmen
 links, checkpoints, statements, and balance assertions; read the books with SQL as they are
 now or as they were at any earlier commit, and list their problems; list the history and
 undo a commit; export the books as an SQLite file or a Beancount file; and link your user to
-views of the books in the UI, which only reads them. Currencies can't be changed or deleted
+views of the books in the UI, which only reads them. Commodities can't be changed or deleted
 once made, and ledgers can't be deleted. Everything here will change;
 [CHANGELOG.md](CHANGELOG.md) says what each release changed.
 
@@ -71,13 +71,13 @@ That is Eclipse Temurin 26, an open-source build of Java, at `java26/bin/java` o
 ### The jar
 
 ```sh
-curl -fLO https://github.com/exobooks/exobooks/releases/download/v0.67.5/exobooks-0.67.5.jar
+curl -fLO https://github.com/exobooks/exobooks/releases/download/v0.69.0/exobooks-0.69.0.jar
 ```
 
 ## 2. Start the server
 
 ```sh
-java -jar exobooks-0.67.5.jar
+java -jar exobooks-0.69.0.jar
 ```
 
 This command does not return: the server runs until it is stopped. Start it as a background
@@ -85,10 +85,10 @@ process and leave it running while you work. It prints four lines on standard ou
 may print notices of its own before them, on standard error):
 
 ```
-exobooks 0.67.5
+exobooks 0.69.0
 Created a new realm in /path/to/exobooks-data
 Logging to: /path/to/exobooks-data/log
-Serving on http://127.0.0.1:8420, started in 947 ms
+Serving on http://127.0.0.1:8420, started in 940 ms
 ```
 
 The books are kept in its *work directory*, `exobooks-data` in the directory the server was
@@ -102,7 +102,7 @@ curl -s http://127.0.0.1:8420/api/status
 ```
 
 ```json
-{"service":"exobooks-local","version":"0.67.5","realm":{"head":"0afb38ea-9b45-47e3-a965-fce97a084dd0","depth":0},"exobooksVersion":"0.67.5"}
+{"service":"exobooks-local","version":"0.69.0","realm":{"head":"4891ec6d-70c4-4cc2-9a2a-dfd7f525ab50","depth":0},"exobooksVersion":"0.69.0"}
 ```
 
 To stop it:
@@ -111,7 +111,7 @@ To stop it:
 curl -s -X POST http://127.0.0.1:8420/api/shutdown -H 'Content-Type: application/json'
 ```
 
-It answers `{"stopping":true,"exobooksVersion":"0.67.5"}` and exits.
+It answers `{"stopping":true,"exobooksVersion":"0.69.0"}` and exits.
 
 While it runs, your user can read the books at `http://127.0.0.1:8420/app/`, and you can link
 them to particular views there: `docs/api.md` says how, under "Links to the UI".

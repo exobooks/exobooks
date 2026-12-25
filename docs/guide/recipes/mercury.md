@@ -30,8 +30,8 @@ Mercury exposes checking/savings, IO credit cards, and Treasury under separate e
 Make one feed per Mercury account with Mercury's account ID under a unique metadata key so re-imports find it with `ifAbsent`, then associate it with its ledger account via `update-feed`:
 
 ```json
-{"exobooksVersion": "0.67.5", "mutations": [
-  {"type": "create-currency", "code": "USD", "description": "US dollar", "ifAbsent": true},
+{"exobooksVersion": "0.69.0", "mutations": [
+  {"type": "create-commodity", "code": "USD", "description": "US dollar", "ifAbsent": true},
   {"type": "create-metadata-key", "name": "mercury.account-id", "unique": true, "description": "Mercury's id for the account a feed is of", "ifAbsent": true},
   {"type": "create-metadata-key", "name": "mercury.transaction-id", "unique": true, "description": "Mercury's id for the transaction a feed line is, or for its return", "ifAbsent": true},
   {"type": "create-metadata-key", "name": "mercury.cardholder", "description": "Who holds the Mercury card a charge was made on", "ifAbsent": true},

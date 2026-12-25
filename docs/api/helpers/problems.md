@@ -5,11 +5,11 @@ A **problem** is something in the books that wants looking into. The word is the
 ```json
 {"commit": "9b1a...", "untrueBalanceAssertions": {"count": 1},
  "problems": [
-   {"type": "untrue-balance-assertion", "balanceAssertionId": 7, "ledgerId": 1, "accountId": 21, "currency": "USD",
+   {"type": "untrue-balance-assertion", "balanceAssertionId": 7, "ledgerId": 1, "accountId": 21, "commodity": "USD",
     "throughDate": "2025-11-30", "asserted": "-1892.1", "bookBalance": "-1917.1", "offBy": "-25"},
-   {"type": "stranded-line", "lineId": 5311, "ledgerId": 1, "accountId": 24, "statementAccountId": 21, "currency": "USD",
+   {"type": "stranded-line", "lineId": 5311, "ledgerId": 1, "accountId": 24, "statementAccountId": 21, "commodity": "USD",
     "date": "2025-10-14", "amount": "-18.4"},
-   {"type": "unexplained-statement-bridge", "statementId": 30, "ledgerId": 1, "accountId": 21, "currency": "USD",
+   {"type": "unexplained-statement-bridge", "statementId": 30, "ledgerId": 1, "accountId": 21, "commodity": "USD",
     "startsOn": "2025-11-01", "endsOn": "2025-11-30", "closingBalance": "-1817.1", "bookBalance": "-1917.1", "unexplained": "-100"}]}
 ```
 
@@ -23,9 +23,9 @@ Each problem has its `type`:
 
 An untrue balance assertion is as a write's answer gives one, in the `added` and `cleared` of its `untrueBalanceAssertions`, with its `type` beside it, and "Balance assertions", in the core's documentation, says when an assertion is untrue and what its fields are. The guide's recipe for pinning a checked balance says how to trace and fix one.
 
-A **stranded line** is a line on no statement, in an account that reconciled statements are on or one beneath it, in their currency, dated from the start of the earliest of those statements through the earlier of two days: the day of the latest balance assertion on the statements' account in that currency, and the end of the latest of those statements. Lines before that start are history not yet reconciled. Lines after that day are waiting, for their statement or for reconciling to reach them. With no assertion nothing is stranded. The second of the two days is there for an account asserted ahead of where it is reconciled, as one whose balances were carried over from other books is: reconciling its first statement doesn't strand every line since. A stranded line's `lineId` is the line's id, and its `ledgerId`, `accountId`, `currency`, `date` and `amount` are the line's own. Its `statementAccountId` is the account whose reconciled statements should list it, which is the line's account or one above it: here a cardholder's sub-account of the card.
+A **stranded line** is a line on no statement, in an account that reconciled statements are on or one beneath it, in their commodity, dated from the start of the earliest of those statements through the earlier of two days: the day of the latest balance assertion on the statements' account in that commodity, and the end of the latest of those statements. Lines before that start are history not yet reconciled. Lines after that day are waiting, for their statement or for reconciling to reach them. With no assertion nothing is stranded. The second of the two days is there for an account asserted ahead of where it is reconciled, as one whose balances were carried over from other books is: reconciling its first statement doesn't strand every line since. A stranded line's `lineId` is the line's id, and its `ledgerId`, `accountId`, `commodity`, `date` and `amount` are the line's own. Its `statementAccountId` is the account whose reconciled statements should list it, which is the line's account or one above it: here a cardholder's sub-account of the card.
 
-An **unexplained statement bridge** is a reconciled statement with a closing balance whose bridge ([`GET /helpers/statements`](statements.md)) has a non-zero `unexplained` amount. Its `statementId`, `ledgerId`, `accountId`, `currency`, `startsOn`, `endsOn` and `closingBalance` are the statement's own, and `bookBalance` and `unexplained` are from its bridge.
+An **unexplained statement bridge** is a reconciled statement with a closing balance whose bridge ([`GET /helpers/statements`](statements.md)) has a non-zero `unexplained` amount. Its `statementId`, `ledgerId`, `accountId`, `commodity`, `startsOn`, `endsOn` and `closingBalance` are the statement's own, and `bookBalance` and `unexplained` are from its bridge.
 
 A problem refuses no write. Core's `untrueBalanceAssertions.count` (present on every answer when non-zero) is realm-wide regardless of filters here and counts only untrue assertions; `problemCounts` is helper-only ([`GET /helpers/ledgers`](ledgers.md), [`GET /helpers/standings`](standings.md)) and counts all three problem types. This helper lists problems and omits `problemCounts`.
 
@@ -50,21 +50,21 @@ WITH RECURSIVE sub(ancestor, descendant) AS (
   UNION ALL
   SELECT s.ancestor, a.id FROM sub s JOIN account a ON a.parent_id = s.descendant),
 books AS MATERIALIZED (
-  SELECT b.id AS balance_assertion_id, a.ledger_id, b.account_id, c.code AS currency, b.through_date,
+  SELECT b.id AS balance_assertion_id, a.ledger_id, b.account_id, c.code AS commodity, b.through_date,
          b.amount AS asserted,
          coalesce((SELECT sum(l.amount) FROM sub s JOIN line l ON l.account_id = s.descendant
-                   WHERE s.ancestor = b.account_id AND l.currency_id = b.currency_id
+                   WHERE s.ancestor = b.account_id AND l.commodity_id = b.commodity_id
                      AND l.date <= b.through_date), 0) AS book_balance
   FROM balance_assertion b
   JOIN account a ON a.id = b.account_id
-  JOIN currency c ON c.id = b.currency_id
+  JOIN commodity c ON c.id = b.commodity_id
   WHERE (?1 IS NULL OR a.ledger_id = ?1) AND (?2 IS NULL OR b.account_id = ?2)),
 untrue AS (
-  SELECT balance_assertion_id, ledger_id, account_id, currency, through_date, asserted, book_balance,
+  SELECT balance_assertion_id, ledger_id, account_id, commodity, through_date, asserted, book_balance,
          book_balance - asserted AS off_by
   FROM books
   WHERE book_balance <> asserted)
-SELECT balance_assertion_id, ledger_id, account_id, currency, through_date, asserted, book_balance, off_by
+SELECT balance_assertion_id, ledger_id, account_id, commodity, through_date, asserted, book_balance, off_by
 FROM untrue
 ORDER BY balance_assertion_id
 ```
@@ -73,26 +73,26 @@ The second finds the stranded lines, with `?1` as `ledgerId`, `?2` null, and `?3
 
 ```sql
 WITH RECURSIVE span AS (
-  SELECT s.account_id, a.ledger_id, s.currency_id, min(s.starts_on) AS starts,
+  SELECT s.account_id, a.ledger_id, s.commodity_id, min(s.starts_on) AS starts,
          min(max(s.ends_on), (SELECT max(b.through_date) FROM balance_assertion b
-                              WHERE b.account_id = s.account_id AND b.currency_id = s.currency_id)) AS ends
+                              WHERE b.account_id = s.account_id AND b.commodity_id = s.commodity_id)) AS ends
   FROM statement s
   JOIN account a ON a.id = s.account_id
   WHERE s.is_reconciled = 1 AND (?1 IS NULL OR a.ledger_id = ?1) AND (?2 IS NULL OR s.account_id = ?2)
-  GROUP BY s.account_id, s.currency_id),
+  GROUP BY s.account_id, s.commodity_id),
 sub(ancestor, descendant) AS (
   SELECT account_id, account_id FROM span WHERE ends IS NOT NULL
   UNION
   SELECT s.ancestor, a.id FROM sub s JOIN account a ON a.parent_id = s.descendant),
 stranded AS (
   SELECT l.id AS line_id, span.ledger_id, l.account_id, span.account_id AS statement_account_id,
-         c.code AS currency, l.date, l.amount
+         c.code AS commodity, l.date, l.amount
   FROM span
   JOIN sub ON sub.ancestor = span.account_id
   JOIN line l ON l.account_id = sub.descendant AND l.date BETWEEN span.starts AND span.ends
-  JOIN currency c ON c.id = l.currency_id
-  WHERE l.currency_id = span.currency_id AND l.statement_id IS NULL)
-SELECT line_id, ledger_id, account_id, statement_account_id, currency, date, amount
+  JOIN commodity c ON c.id = l.commodity_id
+  WHERE l.commodity_id = span.commodity_id AND l.statement_id IS NULL)
+SELECT line_id, ledger_id, account_id, statement_account_id, commodity, date, amount
 FROM stranded
 WHERE (?3 IS NULL OR account_id = ?3 OR statement_account_id = ?3)
 ORDER BY line_id
@@ -102,14 +102,14 @@ The third finds the reconciled statements whose bridge leaves something unexplai
 
 ```sql
 WITH RECURSIVE picked AS (
-  SELECT s.id, a.ledger_id, s.account_id, s.currency_id, c.code AS currency,
+  SELECT s.id, a.ledger_id, s.account_id, s.commodity_id, c.code AS commodity,
          s.starts_on, s.ends_on, s.closing_balance,
          (SELECT min(f.starts_on) FROM statement f
-          WHERE f.account_id = s.account_id AND f.currency_id = s.currency_id
+          WHERE f.account_id = s.account_id AND f.commodity_id = s.commodity_id
             AND f.is_reconciled = 1) AS first_starts_on
   FROM statement s
   JOIN account a ON a.id = s.account_id
-  JOIN currency c ON c.id = s.currency_id
+  JOIN commodity c ON c.id = s.commodity_id
   WHERE s.is_reconciled = 1 AND s.closing_balance IS NOT NULL
     AND (?1 IS NULL OR s.id = ?1) AND (?2 IS NULL OR s.account_id = ?2) AND (?3 IS NULL OR a.ledger_id = ?3)),
 sub(ancestor, descendant) AS (
@@ -117,7 +117,7 @@ sub(ancestor, descendant) AS (
   UNION ALL
   SELECT s.ancestor, a.id FROM sub s JOIN account a ON a.parent_id = s.descendant),
 parts AS MATERIALIZED (
-  SELECT p.id AS statement_id, p.ledger_id, p.account_id, p.currency, p.starts_on, p.ends_on, p.closing_balance,
+  SELECT p.id AS statement_id, p.ledger_id, p.account_id, p.commodity, p.starts_on, p.ends_on, p.closing_balance,
          coalesce(sum(CASE WHEN l.date <= p.ends_on THEN l.amount END), 0) AS book_balance,
          count(CASE WHEN l.date <= p.ends_on AND t.ends_on > p.ends_on THEN 1 END) AS on_later_statement_count,
          coalesce(sum(CASE WHEN l.date <= p.ends_on AND t.ends_on > p.ends_on THEN l.amount END), 0) AS on_later_statement_sum,
@@ -127,16 +127,16 @@ parts AS MATERIALIZED (
          coalesce(sum(CASE WHEN t.id IS NULL AND l.date BETWEEN p.first_starts_on AND p.ends_on THEN l.amount END), 0) AS on_no_statement_sum
   FROM picked p
   JOIN sub ON sub.ancestor = p.account_id
-  LEFT JOIN line l ON l.account_id = sub.descendant AND l.currency_id = p.currency_id
+  LEFT JOIN line l ON l.account_id = sub.descendant AND l.commodity_id = p.commodity_id
   LEFT JOIN statement t ON t.id = l.statement_id
   GROUP BY p.id),
 bridge AS (
-  SELECT statement_id, ledger_id, account_id, currency, starts_on, ends_on, closing_balance, book_balance,
+  SELECT statement_id, ledger_id, account_id, commodity, starts_on, ends_on, closing_balance, book_balance,
          on_later_statement_count, on_later_statement_sum, dated_after_end_count, dated_after_end_sum,
          on_no_statement_count, on_no_statement_sum,
          book_balance - closing_balance - on_later_statement_sum + dated_after_end_sum - on_no_statement_sum AS unexplained
   FROM parts)
-SELECT statement_id, ledger_id, account_id, currency, starts_on, ends_on, closing_balance, book_balance, unexplained
+SELECT statement_id, ledger_id, account_id, commodity, starts_on, ends_on, closing_balance, book_balance, unexplained
 FROM bridge
 WHERE unexplained <> 0
 ORDER BY statement_id

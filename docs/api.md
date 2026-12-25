@@ -1,10 +1,10 @@
 # exobooks API: the local server
 
-> **Version 0.67.5** · [changelog](changelog.md)
+> **Version 0.69.0** · [changelog](changelog.md)
 
-exobooks is a ledger system of record for bookkeeping agents: the books live in exobooks, a double-entry ledger with any number of ledgers and currencies and a history of every change, and the bookkeeping intelligence is your own AI agent, working the books from outside through this HTTP API. This server runs on the user's own machine and keeps the books on its disk. It makes no network calls.
+exobooks is a ledger system of record for bookkeeping agents: the books live in exobooks, a double-entry ledger with any number of ledgers and commodities and a history of every change, and the bookkeeping intelligence is your own AI agent, working the books from outside through this HTTP API. This server runs on the user's own machine and keeps the books on its disk. It makes no network calls.
 
-This is the whole documentation of exobooks 0.67.5, the version of the server that wrote it. The server writes its docs into the `docs/` directory of its work directory each time it starts, so they always describe the server that last ran there:
+This is the whole documentation of exobooks 0.69.0, the version of the server that wrote it. The server writes its docs into the `docs/` directory of its work directory each time it starts, so they always describe the server that last ran there:
 
 | File | What it is |
 |---|---|
@@ -17,18 +17,18 @@ This is the whole documentation of exobooks 0.67.5, the version of the server th
 
 **Scan `guide.md` and read the linked recipe for a task before you start it**, such as tracking bills or importing transactions from a user's bank. The guide is advice, and this documentation is what you can rely on.
 
-**Status: early.** You can record and correct ledgers, accounts, transactions, counterparties, facets, metadata, feeds and their lines, documents and attachments, line links, checkpoints, statements and balance assertions; read the books with SQL at HEAD or any earlier commit, and list problems; list history and undo commits; export SQLite or Beancount; and link your user to the read-only UI. Currencies can't be changed or deleted once made, and ledgers can't be deleted. Everything here will change; the changelog says how.
+**Status: early.** You can record and correct ledgers, accounts, transactions, counterparties, facets, metadata, feeds and their lines, documents and attachments, line links, checkpoints, statements and balance assertions; read the books with SQL at HEAD or any earlier commit, and list problems; list history and undo commits; export SQLite or Beancount; and link your user to the read-only UI. Commodities can't be changed or deleted once made, and ledgers can't be deleted. Everything here will change; the changelog says how.
 
 ## Starting and stopping the server
 
 ```sh
-java -jar exobooks-0.67.5.jar [--dir <work directory>] [--port <port>]
+java -jar exobooks-0.69.0.jar [--dir <work directory>] [--port <port>]
 ```
 
 This command does not return: the server runs until it is stopped. Start it as a background process and leave it running while you work. It prints four lines on standard output (Java may print notices of its own before them, on standard error):
 
 ```
-exobooks 0.67.5
+exobooks 0.69.0
 Created a new realm in /path/to/exobooks-data
 Logging to: /path/to/exobooks-data/log
 Serving on http://127.0.0.1:8420, started in 563 ms
@@ -50,7 +50,7 @@ curl -s http://127.0.0.1:8420/api/status
 ```
 
 ```json
-{"service": "exobooks-local", "version": "0.67.5", "realm": {"head": "f770c3cc-77ef-43da-93d3-653fe08a3055", "depth": 0}, "exobooksVersion": "0.67.5"}
+{"service": "exobooks-local", "version": "0.69.0", "realm": {"head": "f770c3cc-77ef-43da-93d3-653fe08a3055", "depth": 0}, "exobooksVersion": "0.69.0"}
 ```
 
 To stop it:
@@ -59,7 +59,7 @@ To stop it:
 curl -s -X POST http://127.0.0.1:8420/api/shutdown -H 'Content-Type: application/json'
 ```
 
-It answers `{"stopping": true, "exobooksVersion": "0.67.5"}` and exits. Ending the process with `kill` stops it cleanly too.
+It answers `{"stopping": true, "exobooksVersion": "0.69.0"}` and exits. Ending the process with `kill` stops it cleanly too.
 
 ## The realm's address
 
@@ -83,8 +83,8 @@ A **realm** holds books: any number of ledgers, and the history of every change 
 
 - A **ledger** is one set of books: a company, a person, a household. Its name is unique in the realm.
 - Each ledger has a tree of **accounts** under six roots that come with it: `Assets`, `Liabilities`, `Equity`, `Income`, `Expenses` and `Unknown`, whose accounts hold the other side of what isn't known yet (below). An account is named by its path from the root, joined with colons (`Assets:Checking`, `Expenses:Software:Hosting`), or by its numeric id. A name can't contain a colon. An account can be a *placeholder*, which holds sub-accounts but no lines, can have an opening and a closing date, outside which it holds no lines, and can have a *description* saying what belongs in it. The six roots are always placeholders and can't be renamed, moved or deleted.
-- A **currency** is named by its code, such as `USD`, and may have a description, such as `US dollar`. It has to be created before it is used.
-- A **transaction** is a memo and one or more **lines**. A line puts an amount of one currency into one account on one date, and may name a **counterparty** (a vendor, a customer, anyone on the other side, its name unique in the realm) and carry a memo of its own. A transaction has no date of its own: each line has one.
+- A **commodity** is what an amount is a quantity of: a currency such as `USD`, shares such as `NVDA`, or anything else an account keeps count of. It is named by its code, and may have a description, such as `US dollar`. It has to be created before it is used.
+- A **transaction** is a memo and one or more **lines**. A line puts an amount of one commodity into one account on one date, and may name a **counterparty** (a vendor, a customer, anyone on the other side, its name unique in the realm) and carry a memo of its own. A transaction has no date of its own: each line has one.
 - **Facets** are hierarchical accounting dimensions and labels (`Department:Engineering`, `Tag:NeedsReview`); exclusive — at most one facet per root tree on a row — by default unless the root sets `multivalued: true`. Facets are realm-wide and can be assigned to any row, with no implicit inheritance from a transaction to its lines.
 - **Metadata** is key-value information on any row: an invoice number, another system's id for the row, a note. A key is declared before it is used, and a key declared *unique* has at most one row with each value across the whole realm.
 - A **feed** is a source of transaction data for one account, such as a bank account or a card, and its **feed lines** are the records it gives, which are imported into the books as lines of transactions (in the core's documentation, under "Feeds, and importing from them").
@@ -92,10 +92,10 @@ A **realm** holds books: any number of ledgers, and the history of every change 
 - A **link** is a group of related lines: a bill's payable line and its payment lines, a receivable and its collections, a purchase and its refund, two charges for one order, or an accrual and its settlement.
 - Every change is a **commit**: a batch of changes applied together and added to a history that is never overwritten. The books can be read as they were at any commit.
 - A **checkpoint** gives a commit a human-readable name (such as a filed tax return, an audited balance sheet, or a pre-cleanup save point), optionally scoped to a ledger and a `throughDate` so later figure-changing commits through that day require an explicit warning override and can be compared against the checkpoint.
-- A **statement** is what an institution says about one account, with its sub-accounts, in one currency, for a period: the balances it opens and closes at, and often the totals in and out. It is recorded when its document arrives, and is *reconciled* when the books' lines that it lists are put on it and account for its whole movement. Once it is reconciled, a write that would change it needs an explicit warning override (in the core's documentation, under "Statements").
-- A **balance assertion** says that an account, with its sub-accounts, held an amount of a currency at the end of a day, and where the figure came from: the statement it rests on, a lender's letter, the system the books were imported from. While the books agree with it, a write that would stop them agreeing needs an explicit warning override. When they don't agree, the assertion is **untrue**: the answers that read or write the books count the untrue ones, none of them refuses a write, and the helper `GET /helpers/problems` lists them (in the core's documentation, under "Balance assertions").
+- A **statement** is what an institution says about one account, with its sub-accounts, in one commodity, for a period: the balances it opens and closes at, and often the totals in and out. It is recorded when its document arrives, and is *reconciled* when the books' lines that it lists are put on it and account for its whole movement. Once it is reconciled, a write that would change it needs an explicit warning override (in the core's documentation, under "Statements").
+- A **balance assertion** says that an account, with its sub-accounts, held an amount of a commodity at the end of a day, and where the figure came from: the statement it rests on, a lender's letter, the system the books were imported from. While the books agree with it, a write that would stop them agreeing needs an explicit warning override. When they don't agree, the assertion is **untrue**: the answers that read or write the books count the untrue ones, none of them refuses a write, and the helper `GET /helpers/problems` lists them (in the core's documentation, under "Balance assertions").
 
-**Positive is a debit, negative is a credit**, and the lines of a transaction sum to zero in each ledger, currency and date. A transfer spanning multiple dates uses a clearing account so each date balances on its own.
+**Positive is a debit, negative is a credit**, and the lines of a transaction sum to zero in each ledger, commodity and date. A transfer spanning multiple dates uses a clearing account so each date balances on its own.
 
 **`Unknown` is for what isn't known yet.** A transaction needs every one of its sides, and one of them is often not known when the rest is: the category of a charge that a bank's feed gives, the other end of a transfer, the reason a statement and the books differ. That side goes in an account you make under `Unknown`, such as `Unknown:Uncategorized`, and is moved to the account it belongs in, with `update-line`, once that is known. So the lines under `Unknown` are what is left to resolve, each of them one thing, whatever they sum to: a line of +5 and one of -5 are two things to resolve. The books balance only with `Unknown` counted: a balance sheet has it as a section of its own. In every other way its accounts are made, written to and read as any others are.
 

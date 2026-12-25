@@ -23,7 +23,7 @@ option "operating_currency" "USD"
   Expenses:Repairs 420 USD
 ```
 
-Each currency the ledger's lines use is declared as a commodity and as an `operating_currency`. Each account but the roots is opened on its `openedOn`, or on `1900-01-01` when it has none, or on the day of its earliest line when that is earlier, and an account with a `closedOn` is closed. The transactions are in the order of their dates, and one whose lines have more than one date is an entry for each date when each balances alone, and otherwise one entry on its earliest date, with the other lines' dates as their `date`. The counterparty that a transaction's lines share is its payee, its memo its narration, and a line's conversion is its total price (`@@`). Facets on transactions and lines are exported in two places: each exported entry carries `#tags` for the sorted distinct union of `/`-separated sanitized paths from the transaction's own facets and the facets of the lines belonging to that specific entry (so multi-date and multi-ledger splits never leak line facets across entries), and each posting carries exact line-level facet metadata keyed per root as `facet-<root-slug>: "<subpath>"` (comma-separated sorted subpaths when a multivalued root has multiple values on one line, or the root name for a standalone root facet). Because Beancount `#tags` allow only `[A-Za-z0-9-_/.]+`, tag sanitization is lossy — disallowed characters collapse to `-` and leading/trailing `-` are stripped, so distinct facet paths such as `A B` and `A-B` produce the same `#A-B` tag — while posting metadata preserves exact line subpaths (and user metadata keys starting with `facet-` are prefixed `m_` so they never collide). When a multivalued root has multiple values on one line, they are joined with `", "` in posting metadata, which is ambiguous if a facet name itself contains a comma; for a completely lossless backup, use `GET /export`. Metadata on accounts, currencies, transactions and lines is exported where its value is a string, a number or a boolean (which is 1 or 0), under its key made to fit Beancount's syntax (`qbo.id` is `qbo_id`), and a value that is a JSON object or array is left out. Beancount has five roots and no `Unknown`, so an account under `Unknown` is exported under `Equity:Unknown`: `Unknown:Uncategorized` is `Equity:Unknown:Uncategorized`. A name that Beancount wouldn't take, of an account, a currency or a facet, is changed to one it would.
+Each commodity the ledger's lines use is declared with a `commodity` directive and as an `operating_currency`. Each account but the roots is opened on its `openedOn`, or on `1900-01-01` when it has none, or on the day of its earliest line when that is earlier, and an account with a `closedOn` is closed. The transactions are in the order of their dates, and one whose lines have more than one date is an entry for each date when each balances alone, and otherwise one entry on its earliest date, with the other lines' dates as their `date`. The counterparty that a transaction's lines share is its payee, its memo its narration, and a line's conversion is its total price (`@@`). Facets on transactions and lines are exported in two places: each exported entry carries `#tags` for the sorted distinct union of `/`-separated sanitized paths from the transaction's own facets and the facets of the lines belonging to that specific entry (so multi-date and multi-ledger splits never leak line facets across entries), and each posting carries exact line-level facet metadata keyed per root as `facet-<root-slug>: "<subpath>"` (comma-separated sorted subpaths when a multivalued root has multiple values on one line, or the root name for a standalone root facet). Because Beancount `#tags` allow only `[A-Za-z0-9-_/.]+`, tag sanitization is lossy — disallowed characters collapse to `-` and leading/trailing `-` are stripped, so distinct facet paths such as `A B` and `A-B` produce the same `#A-B` tag — while posting metadata preserves exact line subpaths (and user metadata keys starting with `facet-` are prefixed `m_` so they never collide). When a multivalued root has multiple values on one line, they are joined with `", "` in posting metadata, which is ambiguous if a facet name itself contains a comma; for a completely lossless backup, use `GET /export`. Metadata on accounts, commodities, transactions and lines is exported where its value is a string, a number or a boolean (which is 1 or 0), under its key made to fit Beancount's syntax (`qbo.id` is `qbo_id`), and a value that is a JSON object or array is left out. Beancount has five roots and no `Unknown`, so an account under `Unknown` is exported under `Equity:Unknown`: `Unknown:Uncategorized` is `Equity:Unknown:Uncategorized`. A name that Beancount wouldn't take, of an account, a commodity or a facet, is changed to one it would.
 
 The file is the same for a commit every time, and passes `bean-check`. It is not a backup: it has one ledger, and none of its feeds, documents, attachments, links, checkpoints, statements or balance assertions, nor the commit history. `GET /export`, in the core's documentation, gives the whole realm.
 
@@ -33,17 +33,17 @@ It is made of seven queries, sent in one `POST /query`. The queries give the row
 SELECT name FROM ledger WHERE id = ?1
 ```
 
-The second is the first query of `GET /helpers/accounts`, which that helper's page gives: the ledger's accounts in tree order, with their fully qualified names. The third gives the realm's currencies:
+The second is the first query of `GET /helpers/accounts`, which that helper's page gives: the ledger's accounts in tree order, with their fully qualified names. The third gives the realm's commodities:
 
 ```sql
-SELECT id, code, description FROM currency
+SELECT id, code, description FROM commodity
 ```
 
 The fourth gives the lines of ledger `?1`, a transaction's together, each with its transaction's memo, its counterparty's name and its conversion, where it has them. A transaction with lines in another ledger too is exported with the lines it has in this one:
 
 ```sql
-SELECT l.id, l.transaction_id, t.memo AS transaction_memo, l.account_id, l.amount, l.currency_id, l.date,
-       cp.name AS counterparty, l.memo, lc.amount AS conversion_amount, lc.currency_id AS conversion_currency_id
+SELECT l.id, l.transaction_id, t.memo AS transaction_memo, l.account_id, l.amount, l.commodity_id, l.date,
+       cp.name AS counterparty, l.memo, lc.amount AS conversion_amount, lc.commodity_id AS conversion_commodity_id
 FROM line l
 JOIN account a ON a.id = l.account_id
 JOIN transaction t ON t.id = l.transaction_id
@@ -59,7 +59,7 @@ The fifth gives the realm's metadata keys, all of them, so that a key has the sa
 SELECT id, name FROM metadata_key
 ```
 
-The sixth gives the metadata that isn't a JSON object or array, on the accounts of ledger `?1` (table 2), on the transactions with a line in it (table 3), on its lines (table 4), and on the realm's currencies (table 7):
+The sixth gives the metadata that isn't a JSON object or array, on the accounts of ledger `?1` (table 2), on the transactions with a line in it (table 3), on its lines (table 4), and on the realm's commodities (table 7):
 
 ```sql
 SELECT m.table_id, m.row_id, m.key_id, m.value

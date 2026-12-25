@@ -18,7 +18,7 @@
 --              find the row it made by it, unless the row is identified by its
 --              content instead (a file by its hash). A hierarchical name is
 --              unique as a path: an account's within its ledger
---              (Assets:Checking), a facet's within the realm. currency.code is
+--              (Assets:Checking), a facet's within the realm. commodity.code is
 --              such an identifier too.
 --              Text that only labels or describes a row, and need not be
 --              unique, is display_name or description.
@@ -48,8 +48,8 @@
 --              exact sum. A decimal column has CHECK (bigdec_valid(...)),
 --              which marks it as one, and refuses anything else.
 --              Sign: positive is a debit (beancount).
---   currency   a row of the currency table, by id, so the line table stays
---              small. Currencies and commodities are one thing.
+--   commodity  a row of the commodity table, by id, so the line table stays
+--              small. A currency is a commodity like any other.
 --   memo       free text on a transaction and on a line; the same word for both.
 --   metadata   not a column: the metadata table, indexed by key
 --              and value; structured values are JSONB.
@@ -60,7 +60,7 @@
 -- Table ids, used wherever a row names a row of another table
 -- (metadata.table_id, row_facet.table_id, attachment.table_id), small integers
 -- because they are in every row of those tables:
---   1 ledger   2 account   3 transaction   4 line   5 counterparty   6 facet   7 currency
+--   1 ledger   2 account   3 transaction   4 line   5 counterparty   6 facet   7 commodity
 --   9 feed   10 feed_line   11 document   12 link   13 checkpoint
 --   14 statement   15 balance_assertion
 --   (line_conversion, line_feed_line, document_content and link_line rows are
@@ -69,7 +69,7 @@
 -- A set of books: a company, a person, a household, a fund. The industry says
 -- "entity"; we say ledger. One database, a realm, holds many
 -- ledgers. No home currency and no time zone: reports take their target
--- currency as a parameter, dating an instant takes a time zone from the
+-- commodity as a parameter, dating an instant takes a time zone from the
 -- writer, and ledger-level defaults stay with the agent or in metadata.
 CREATE TABLE ledger (
   id   INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -77,22 +77,22 @@ CREATE TABLE ledger (
 ) STRICT;
 CREATE UNIQUE INDEX ledger_name ON ledger (name);
 
--- Currencies and commodities: USD, EUR, NVDA, a kind of tire. A line
--- holds an amount of one of these; accounts hold any mix. Cost basis and lots
--- (beancount's {cost}) are not here yet.
-CREATE TABLE currency (
+-- What an amount is a quantity of: a currency (USD, EUR), a company's shares
+-- (NVDA), a kind of tire. A line holds an amount of one commodity; accounts
+-- hold any mix. Cost basis and lots (beancount's {cost}) are not here yet.
+CREATE TABLE commodity (
   id          INTEGER PRIMARY KEY AUTOINCREMENT,
   code        TEXT NOT NULL,                  -- 'USD', 'NVDA'; beancount's commodity name
   description TEXT                            -- 'US dollar', 'NVIDIA common stock'
 ) STRICT;
-CREATE UNIQUE INDEX currency_code ON currency (code);
+CREATE UNIQUE INDEX commodity_code ON commodity (code);
 
 -- Chart of accounts. A tree per ledger: the six roots have parent_id NULL
 -- and names Assets, Liabilities, Equity, Income, Expenses, Unknown; everything
 -- else has a parent in the same ledger. The accounts under Unknown hold the
 -- other side of what isn't known yet, such as an imported line nobody has
 -- categorized, so the lines under it are what is left to resolve. No account
--- type: no field is privileged until a feature needs it. No currency. Deleting
+-- type: no field is privileged until a feature needs it. No commodity. Deleting
 -- an account that has lines is an application error; it is closed instead,
 -- with a close date.
 --   is_placeholder: may hold sub-accounts, never lines (GnuCash's word). The
@@ -137,8 +137,8 @@ CREATE UNIQUE INDEX counterparty_name ON counterparty (name);
 -- lines' accounts, and may span two. No type: inferred from the lines, or
 -- metadata.
 -- Invariant (beancount's, per date): the lines' weights sum to zero per
--- ledger, currency and date, where a line's weight is its amount in its
--- currency, or its line_conversion amount in that currency when it has one.
+-- ledger, commodity and date, where a line's weight is its amount in its
+-- commodity, or its line_conversion amount in that commodity when it has one.
 CREATE TABLE transaction (
   id   INTEGER PRIMARY KEY AUTOINCREMENT,
   memo TEXT
@@ -152,9 +152,8 @@ CREATE TABLE transaction (
 --          import-feed-lines helper dates a line from a feed line's instant,
 --          in the time zone its caller gives, when the feed line has no
 --          transacted_on.)
---   amount, currency_id: how much, of which currency or commodity. What
---          that was worth in another currency, when that matters, is
---          line_conversion.
+--   amount, commodity_id: how much, of which commodity. What that was
+--          worth in another commodity, when that matters, is line_conversion.
 --   counterparty_id: on the line, not the transaction, because QuickBooks puts
 --          customers on lines, and vendors go there the same way.
 --   statement_id: the reconciled statement that lists the line, which is
@@ -166,7 +165,7 @@ CREATE TABLE line (
   transaction_id    INTEGER NOT NULL REFERENCES transaction (id),
   account_id        INTEGER NOT NULL REFERENCES account (id),
   amount            BLOB NOT NULL CHECK (bigdec_valid(amount)),
-  currency_id       INTEGER NOT NULL REFERENCES currency (id),
+  commodity_id      INTEGER NOT NULL REFERENCES commodity (id),
   date              TEXT NOT NULL,
   at                INTEGER,
   counterparty_id   INTEGER REFERENCES counterparty (id),
@@ -179,7 +178,7 @@ CREATE INDEX line_date ON line (date);
 CREATE INDEX line_counterparty ON line (counterparty_id);
 CREATE INDEX line_statement ON line (statement_id);
 
--- A line's value in another currency: the converted total, not a
+-- A line's value in another commodity: the converted total, not a
 -- per-unit rate, so it is exact ("these 3 EUR were 3.25 USD") and the balance
 -- invariant is a plain sum. Beancount's "@@" on a posting, the total price;
 -- QuickBooks' home amount. One row per line that needs it,
@@ -187,11 +186,11 @@ CREATE INDEX line_statement ON line (statement_id);
 -- date, label, cost versus price: beancount's "{...}") can join it later
 -- without widening line.
 --   amount: the same sign as the line's amount.
---   currency_id: the currency the line is being valued in.
+--   commodity_id: the commodity the line is being valued in.
 CREATE TABLE line_conversion (
-  line_id     INTEGER PRIMARY KEY REFERENCES line (id),
-  amount      BLOB NOT NULL CHECK (bigdec_valid(amount)),
-  currency_id INTEGER NOT NULL REFERENCES currency (id)
+  line_id      INTEGER PRIMARY KEY REFERENCES line (id),
+  amount       BLOB NOT NULL CHECK (bigdec_valid(amount)),
+  commodity_id INTEGER NOT NULL REFERENCES commodity (id)
 ) STRICT;
 
 -- Hierarchical accounting dimensions and labels (Department:Engineering,
@@ -322,7 +321,7 @@ CREATE TABLE feed_line (
   transacted_on TEXT,
   transacted_at INTEGER,
   amount        BLOB NOT NULL CHECK (bigdec_valid(amount)),
-  currency_id   INTEGER NOT NULL REFERENCES currency (id),
+  commodity_id  INTEGER NOT NULL REFERENCES commodity (id),
   memo          TEXT,
   record        TEXT CHECK (json_valid(record)),
   is_excluded   INTEGER NOT NULL DEFAULT 0,
@@ -415,15 +414,15 @@ CREATE UNIQUE INDEX checkpoint_ledger_name ON checkpoint (ledger_id, name);
 CREATE INDEX checkpoint_ledger_through ON checkpoint (ledger_id, through_date);
 
 -- What an institution says about one account and its sub-accounts, in one
--- currency, for a period (both days included, the institution's calendar).
+-- commodity, for a period (both days included, the institution's calendar).
 -- Unreconciled (is_reconciled = 0), it has the document's figures and no
 -- lines; reconciled, its lines (line.statement_id) account for its whole
--- movement: they are in its account or beneath it, in its currency, and sum
+-- movement: they are in its account or beneath it, in its commodity, and sum
 -- to the movement its balances or its totals give, and to each total it
--- gives. No account has one in a currency while an account above it has. A
+-- gives. No account has one in a commodity while an account above it has. A
 -- commit or undo that would leave either broken is refused. One that would
 -- change a reconciled statement (its figures, its period, which lines are on
--- it, or the account, currency or amount of one of them) is refused 409 with
+-- it, or the account, commodity or amount of one of them) is refused 409 with
 -- a warning naming it, and commits nothing, unless overrideWarnings names it
 -- and the request carries a non-blank message. Carries metadata, facets and
 -- attachments under table_id 14.
@@ -437,7 +436,7 @@ CREATE INDEX checkpoint_ledger_through ON checkpoint (ledger_id, through_date);
 CREATE TABLE statement (
   id                  INTEGER PRIMARY KEY AUTOINCREMENT,
   account_id          INTEGER NOT NULL REFERENCES account (id),
-  currency_id         INTEGER NOT NULL REFERENCES currency (id),
+  commodity_id        INTEGER NOT NULL REFERENCES commodity (id),
   starts_on           TEXT NOT NULL,
   ends_on             TEXT NOT NULL,
   opening_balance     BLOB CHECK (bigdec_valid(opening_balance)),
@@ -455,10 +454,10 @@ CREATE TABLE statement (
          OR (opening_balance IS NOT NULL AND closing_balance IS NOT NULL)
          OR (positive_total IS NOT NULL AND negative_total IS NOT NULL))
 ) STRICT;
-CREATE UNIQUE INDEX statement_key ON statement (account_id, currency_id, ends_on);
+CREATE UNIQUE INDEX statement_key ON statement (account_id, commodity_id, ends_on);
 
 -- A balance assertion: a claim that the lines of an account and its
--- sub-accounts in a currency, dated on or before through_date, sum to amount. It
+-- sub-accounts in a commodity, dated on or before through_date, sum to amount. It
 -- is each line's own amount that counts, never its line_conversion's. True or
 -- untrue at any commit; an untrue one is a problem, and refuses no write. A commit or undo that would make a true one untrue, or
 -- change one's amount or delete it, is refused 409 with a warning naming it,
@@ -468,17 +467,17 @@ CREATE UNIQUE INDEX statement_key ON statement (account_id, currency_id, ends_on
 --   through_date: the day, by the books' own dates (line.date), whose end the
 --          amount is the balance at.
 --   basis_statement_id: the reconciled statement its writer rested the
---          figure on, of the same account and currency, ending on
+--          figure on, of the same account and commodity, ending on
 --          through_date. NULL: note says where the figure came from.
 CREATE TABLE balance_assertion (
   id                 INTEGER PRIMARY KEY AUTOINCREMENT,
   account_id         INTEGER NOT NULL REFERENCES account (id),
-  currency_id        INTEGER NOT NULL REFERENCES currency (id),
+  commodity_id       INTEGER NOT NULL REFERENCES commodity (id),
   through_date       TEXT NOT NULL,
   amount             BLOB NOT NULL CHECK (bigdec_valid(amount)),
   basis_statement_id INTEGER REFERENCES statement (id),
   note               TEXT,
   CHECK (basis_statement_id IS NOT NULL OR (note IS NOT NULL AND note <> ''))
 ) STRICT;
-CREATE UNIQUE INDEX balance_assertion_key ON balance_assertion (account_id, currency_id, through_date);
+CREATE UNIQUE INDEX balance_assertion_key ON balance_assertion (account_id, commodity_id, through_date);
 CREATE INDEX balance_assertion_basis_statement ON balance_assertion (basis_statement_id);

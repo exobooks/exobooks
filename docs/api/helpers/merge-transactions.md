@@ -3,7 +3,7 @@
 A write helper used as a mutation in `POST /commit` (see `POST /commit` in the core's documentation). It makes several existing transactions one, for what was recorded as several and turns out to be one, such as a transfer imported once from each account's feed.
 
 ```json
-{"exobooksVersion": "0.67.5",
+{"exobooksVersion": "0.69.0",
  "message": "Combine the two halves of the transfer to savings",
  "mutations": [
    {"type": "merge-transactions", "transactionId": 310, "from": [311], "memo": "Transfer to savings",

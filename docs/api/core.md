@@ -5,7 +5,7 @@ The **core** is the calls of the API that you couldn't do without: `POST /commit
 ## Writing: `POST /commit`
 
 ```json
-{"exobooksVersion": "0.67.5", "mutations": [...], "message": "Categorized October's card charges, as approved", "dryRun": false, "expectedHead": "<id>", "overrideWarnings": [...], "queriesAfter": [...]}
+{"exobooksVersion": "0.69.0", "mutations": [...], "message": "Categorized October's card charges, as approved", "dryRun": false, "expectedHead": "<id>", "overrideWarnings": [...], "queriesAfter": [...]}
 ```
 
 `exobooksVersion` is required: the version of exobooks the request was written against, the one this document describes. If a later version has broken what that version did, the request is answered 409 and changes nothing: read what has changed, at the address in the error's `data` as `changes`, and send the request again with `serverVersion`, also in `data`, as its `exobooksVersion`.
@@ -52,15 +52,15 @@ A write's 409s are told apart by what the error's `data` holds: `serverVersion`,
 A request that can't be applied changes nothing and is answered 400, with `mutation` in the error's `data`, the position of the one at fault counting from 0, and `line`, when it is one of a transaction's lines, counting from 0:
 
 ```json
-{"error": {"message": "The lines don't balance", "data": {"mutation": 1, "ledgerId": 1, "currency": "USD", "date": "2026-03-01", "sum": "0.01"}}}
+{"error": {"message": "The lines don't balance", "data": {"mutation": 1, "ledgerId": 1, "commodity": "USD", "date": "2026-03-01", "sum": "0.01"}}}
 ```
 
 A rule that takes several mutations to keep is tested at the end of the commit, on the books as the commit leaves them, so a commit may break it on the way to keeping it. `update-line` leaves its transaction's balance to the end this way (below, under "The mutations"), and the rules of statements are tested there too (below, under "Statements"). A commit that ends with such a rule broken changes nothing and is answered 400 too, with no `mutation`, since no one mutation is at fault, and with `broken` in the error's `data`: up to 100 of the things that break a rule, each with `reason`, the rule's name, and the row and values it concerns. It is answered so even when it also triggers a warning.
 
 ```json
 {"error": {"message": "The commit would leave the books breaking their rules", "data": {"broken": [
-  {"reason": "transaction-out-of-balance", "transactionId": 12, "ledgerId": 1, "currency": "USD", "date": "2026-03-01", "sum": "100"},
-  {"reason": "transaction-out-of-balance", "transactionId": 12, "ledgerId": 1, "currency": "USD", "date": "2026-03-02", "sum": "-100"}
+  {"reason": "transaction-out-of-balance", "transactionId": 12, "ledgerId": 1, "commodity": "USD", "date": "2026-03-01", "sum": "100"},
+  {"reason": "transaction-out-of-balance", "transactionId": 12, "ledgerId": 1, "commodity": "USD", "date": "2026-03-02", "sum": "-100"}
 ]}}}
 ```
 
@@ -75,7 +75,7 @@ They are for reading a figure that depends on a write in the same step as the wr
 Here a card's October statement (id 31) is to be reconciled, and its balance through September 30 asserted against September's reconciled statement (id 30) once that is done. The rehearsal reconciles October's statement and runs the second query of [`helpers/statements.md`](helpers/statements.md) with `params: [30, null, null]` to read September's bridge across the card's full account subtree; once `on_no_statement_count` is `0` and `unexplained` is `"0"`, `book_balance` is the figure to assert:
 
 ```json
-{"exobooksVersion": "0.67.5", "dryRun": true, "expectedHead": "0c9f4a52-6f0e-4a8e-9d55-0f1f7ad1a0c3",
+{"exobooksVersion": "0.69.0", "dryRun": true, "expectedHead": "0c9f4a52-6f0e-4a8e-9d55-0f1f7ad1a0c3",
  "mutations": [{"type": "update-statement", "statementId": 31, "reconciled": true, "addLines": [5502, 5510, 5514]}],
  "queriesAfter": [{"sql": "<second query from helpers/statements.md>",
                    "params": [30, null, null]}]}
@@ -92,10 +92,10 @@ Here a card's October statement (id 31) is to be reconciled, and its balance thr
 The commit then reconciles the statement and asserts the figure, on the books the figure was read from:
 
 ```json
-{"exobooksVersion": "0.67.5", "expectedHead": "0c9f4a52-6f0e-4a8e-9d55-0f1f7ad1a0c3",
+{"exobooksVersion": "0.69.0", "expectedHead": "0c9f4a52-6f0e-4a8e-9d55-0f1f7ad1a0c3",
  "message": "Reconciled the Visa's October statement, and checked its balance through September",
  "mutations": [{"type": "update-statement", "statementId": 31, "reconciled": true, "addLines": [5502, 5510, 5514]},
-               {"type": "create-balance-assertion", "ledgerId": 1, "accountId": 21, "currency": "USD",
+               {"type": "create-balance-assertion", "ledgerId": 1, "accountId": 21, "commodity": "USD",
                 "throughDate": "2026-09-30", "amount": "-242.10", "basisStatementId": 30}]}
 ```
 
@@ -117,7 +117,7 @@ The limits are those of `POST /query` (below, under "SQL: `POST /query`"), but f
 
 A row is named by its numeric id. Inside the request that creates it, that id isn't known yet, so a mutation that creates a row may give it a temporary id, a **tempid**: `"id": "<any string>"`. Later mutations in the same request use the tempid where an id goes. A string is always a tempid and an integer always a real id: `"ledgerId": "books"` is the ledger this request creates, `"ledgerId": 1` the ledger whose id is 1. A tempid names one row of its request, and lasts only for that request; the answer's `ids` gives the real ids to use afterwards. A transaction's lines can have tempids too.
 
-An account is named by `accountId`, or by `ledgerId` and `accountFQN` (its path, `"Expenses:Repairs"`); a `ledgerId` given with `accountId` must be the account's ledger, and a `ledgerId` given without `accountId` or `accountFQN` is refused. A parent account likewise by `parentId` or `parentFQN`. A facet is named by `facetId` or `facetFQN` (its path, `"Department:Engineering"`), and a parent facet by `parentId` (an integer id, a tempid, or explicit `null` for a root) or `parentFQN`. A currency by its code. Other rows by `ledgerId`, `transactionId`, `lineId`, `counterpartyId`, `feedId`, `feedLineId`, `documentId`, `linkId`, `checkpointId`, `statementId` and `balanceAssertionId`.
+An account is named by `accountId`, or by `ledgerId` and `accountFQN` (its path, `"Expenses:Repairs"`); a `ledgerId` given with `accountId` must be the account's ledger, and a `ledgerId` given without `accountId` or `accountFQN` is refused. A parent account likewise by `parentId` or `parentFQN`. A facet is named by `facetId` or `facetFQN` (its path, `"Department:Engineering"`), and a parent facet by `parentId` (an integer id, a tempid, or explicit `null` for a root) or `parentFQN`. A commodity by its code. Other rows by `ledgerId`, `transactionId`, `lineId`, `counterpartyId`, `feedId`, `feedLineId`, `documentId`, `linkId`, `checkpointId`, `statementId` and `balanceAssertionId`.
 
 ### The mutations
 
@@ -125,7 +125,7 @@ A `?` marks an optional field.
 
 | `type` | Fields |
 |---|---|
-| `create-currency` | `code`, `description`?, `facetFQNs`?, `facetIds`? |
+| `create-commodity` | `code`, `description`?, `facetFQNs`?, `facetIds`? |
 | `create-ledger` | `name`, `metadata`?, `facetFQNs`?, `facetIds`?; also makes the six root accounts |
 | `update-ledger` | `ledgerId`, `name` |
 | `create-account` | `ledgerId`, `parentFQN` or `parentId`, `name`, `openedOn`?, `closedOn`?, `placeholder`?, `description`?, `metadata`?, `facetFQNs`?, `facetIds`? |
@@ -137,7 +137,7 @@ A `?` marks an optional field.
 | `create-facet` | `parentId` (id, tempid, or explicit `null` for a root) or `parentFQN`, `name`, `placeholder`?, `multivalued`? (roots only), `description`?, `metadata`?, `facetFQNs`?, `facetIds`? |
 | `update-facet` | `facetId` or `facetFQN`, and any of `name`, `parentId` (null promotes to root) or `parentFQN`, `placeholder`, `multivalued`, `description` (null clears), `metadata` (sets the keys it gives; a null value deletes one) |
 | `delete-facet` | `facetId` or `facetFQN`, which must have no child facets and must not be assigned to any row |
-| `assign-facet` | `facetId` or `facetFQN`, `table` (`ledger`, `account`, `transaction`, `line`, `counterparty`, `facet`, `currency`, `feed`, `feed_line`, `document`, `link`, `checkpoint`, `statement` or `balance_assertion`), `rowId`; idempotent |
+| `assign-facet` | `facetId` or `facetFQN`, `table` (`ledger`, `account`, `transaction`, `line`, `counterparty`, `facet`, `commodity`, `feed`, `feed_line`, `document`, `link`, `checkpoint`, `statement` or `balance_assertion`), `rowId`; idempotent |
 | `unassign-facet` | `facetId` or `facetFQN`, `table`, `rowId`; idempotent |
 | `create-transaction` | `lines`, `memo`?, `metadata`?, `facetFQNs`?, `facetIds`? |
 | `update-transaction` | `transactionId`, and `memo`, `lines`, or both |
@@ -145,19 +145,19 @@ A `?` marks an optional field.
 | `delete-transaction` | `transactionId` |
 | `create-metadata-key` | `name`, `description`?, `unique`? (neither, for a key exobooks defines) |
 | `update-metadata-key` | `name` (not a key exobooks defines), and `description`, `unique`, or both |
-| `set-metadata` | `table` (the row's table, as the schema names it: `ledger`, `account`, `transaction`, `line`, `counterparty`, `facet`, `currency`, `feed`, `feed_line`, `document`, `link`, `checkpoint`, `statement` or `balance_assertion`), `rowId`, `key`, `value` (null deletes); idempotent |
+| `set-metadata` | `table` (the row's table, as the schema names it: `ledger`, `account`, `transaction`, `line`, `counterparty`, `facet`, `commodity`, `feed`, `feed_line`, `document`, `link`, `checkpoint`, `statement` or `balance_assertion`), `rowId`, `key`, `value` (null deletes); idempotent |
 | `create-feed` | `displayName`, the account?, `metadata`?, `facetFQNs`?, `facetIds`? |
 | `update-feed` | `feedId`, and `displayName`, the account (`accountId` null clears it), or both |
 | `delete-feed` | `feedId`; its feed lines are deleted with it, and none may be imported |
-| `create-feed-line` | `feedId`, `postedOn`, `amount`, `currency`, `postedAt`?, `transactedOn`?, `transactedAt`?, `memo`?, `record`?, `excluded`?, `note`?, `metadata`?, `facetFQNs`?, `facetIds`? |
-| `update-feed-line` | `feedLineId`, and any of `postedOn`, `postedAt`, `transactedOn`, `transactedAt`, `amount`, `currency`, `memo`, `record`, `excluded`, `note` (null clears `postedAt`, `transactedOn`, `transactedAt`, the memo, the record and the note), `metadata` (sets the keys it gives; a null value deletes one) |
+| `create-feed-line` | `feedId`, `postedOn`, `amount`, `commodity`, `postedAt`?, `transactedOn`?, `transactedAt`?, `memo`?, `record`?, `excluded`?, `note`?, `metadata`?, `facetFQNs`?, `facetIds`? |
+| `update-feed-line` | `feedLineId`, and any of `postedOn`, `postedAt`, `transactedOn`, `transactedAt`, `amount`, `commodity`, `memo`, `record`, `excluded`, `note` (null clears `postedAt`, `transactedOn`, `transactedAt`, the memo, the record and the note), `metadata` (sets the keys it gives; a null value deletes one) |
 | `delete-feed-line` | `feedLineId`, which must not be imported |
 | `link-feed-line` | `lineId`, `feedLineId`: the line was imported from the feed line; idempotent |
 | `unlink-feed-line` | `lineId`, `feedLineId`; idempotent |
 | `create-document` | `name`, `mediaType`, `contentBase64` (up to 64 MiB decoded), `note`?, `metadata`?, `facetFQNs`?, `facetIds`? |
 | `update-document` | `documentId`, and any of `name`, `mediaType`, `note` (null clears), `metadata` (sets the keys it gives; a null value deletes one) |
 | `delete-document` | `documentId`; deletes its attachments and bytes |
-| `attach-document` | `documentId`, `table` (`ledger`, `account`, `transaction`, `line`, `counterparty`, `facet`, `currency`, `feed`, `feed_line`, `document`, `link`, `checkpoint`, `statement` or `balance_assertion`), `rowId`; idempotent |
+| `attach-document` | `documentId`, `table` (`ledger`, `account`, `transaction`, `line`, `counterparty`, `facet`, `commodity`, `feed`, `feed_line`, `document`, `link`, `checkpoint`, `statement` or `balance_assertion`), `rowId`; idempotent |
 | `detach-document` | `documentId`, `table`, `rowId`; idempotent |
 | `create-link` | `lines`? (array of line ids), `note`?, `metadata`?, `facetFQNs`?, `facetIds`? |
 | `update-link` | `linkId`, and any of `note` (null clears), `metadata` (sets the keys it gives; a null value deletes one) |
@@ -167,39 +167,39 @@ A `?` marks an optional field.
 | `create-checkpoint` | `name`, `commit`? (omit to name this commit), `ledgerId`?, `throughDate`?, `note`?, `metadata`?, `facetFQNs`?, `facetIds`? |
 | `update-checkpoint` | `checkpointId`, and any of `name`, `commit`, `ledgerId`, `throughDate`, `note` (null clears the last three) |
 | `delete-checkpoint` | `checkpointId` |
-| `create-statement` | the account, `currency`, `startsOn`, `endsOn`, `openingBalance`?, `closingBalance`?, `positiveTotal`?, `negativeTotal`?, `note`?, `metadata`?, `facetFQNs`?, `facetIds`?; and, to reconcile it at once, `reconciled`, `lines` (array of line ids), `discrepancyLineId`? |
-| `update-statement` | `statementId`, and any of the account, `currency`, `startsOn`, `endsOn`, `openingBalance`, `closingBalance`, `positiveTotal`, `negativeTotal`, `note` (null clears a figure or the note), `metadata` (sets the keys it gives; a null value deletes one), `reconciled`, `removeLines`, `addLines` (arrays of line ids), `discrepancyLineId` |
+| `create-statement` | the account, `commodity`, `startsOn`, `endsOn`, `openingBalance`?, `closingBalance`?, `positiveTotal`?, `negativeTotal`?, `note`?, `metadata`?, `facetFQNs`?, `facetIds`?; and, to reconcile it at once, `reconciled`, `lines` (array of line ids), `discrepancyLineId`? |
+| `update-statement` | `statementId`, and any of the account, `commodity`, `startsOn`, `endsOn`, `openingBalance`, `closingBalance`, `positiveTotal`, `negativeTotal`, `note` (null clears a figure or the note), `metadata` (sets the keys it gives; a null value deletes one), `reconciled`, `removeLines`, `addLines` (arrays of line ids), `discrepancyLineId` |
 | `delete-statement` | `statementId`, of an unreconciled statement that no balance assertion names |
-| `create-balance-assertion` | the account, `currency`, `throughDate`, `amount`, `note` (optional with a basis), `basisStatementId`?, `metadata`?, `facetFQNs`?, `facetIds`? |
+| `create-balance-assertion` | the account, `commodity`, `throughDate`, `amount`, `note` (optional with a basis), `basisStatementId`?, `metadata`?, `facetFQNs`?, `facetIds`? |
 | `update-balance-assertion` | `balanceAssertionId`, `note`, `amount`?, `basisStatementId`? (null for none) |
 | `delete-balance-assertion` | `balanceAssertionId` |
 
 Any mutation that creates a row may also have `id`, a tempid, and every `create-*` mutation — and only `create-*` — takes `ifAbsent` (below, under "Metadata, and importing safely"). The association and metadata mutations (`attach-document`/`detach-document`, `link-feed-line`/`unlink-feed-line`, `link-lines`/`unlink-lines`, `assign-facet`/`unassign-facet`, and `set-metadata`) are inherently idempotent without `ifAbsent` and refuse it as an unknown field.
 
-A line of `create-transaction` has the account, `amount`, `currency` and `date`, and optionally `at`, `memo`, `counterpartyId`, `metadata`, `facetFQNs`, `facetIds` and `id`. A line isn't on a placeholder or dated outside its account's opening and closing dates.
+A line of `create-transaction` has the account, `amount`, `commodity` and `date`, and optionally `at`, `memo`, `counterpartyId`, `metadata`, `facetFQNs`, `facetIds` and `id`. A line isn't on a placeholder or dated outside its account's opening and closing dates.
 
-`update-transaction`'s `lines` are all of the transaction's lines afterwards: an entry with `lineId` keeps that line (preserving its facets) and changes the fields it gives, one without is a new line (which may carry `facetFQNs`/`facetIds`), and a line of the transaction not listed is deleted (removing its facet assignments). So splitting a line into several is one `update-transaction`. `update-line` changes one line without its amount, which would unbalance the transaction. It can move a line's date, ledger or `transactionId` (an existing transaction id or a tempid, never null), which one line can't do and stay in balance, so transaction balance and non-empty transactions are tested at the end of the commit and not as the `update-line` is applied: to move a transaction to another day, move its lines together, with one `update-transaction` or with an `update-line` for each of them in one commit; to move a transaction's lines into another transaction, move them all with `update-line` and delete the emptied transaction with `delete-transaction` (or use the write helper [`merge-transactions`](helpers/merge-transactions.md)). A commit that leaves a transaction unbalanced is refused with `transaction-out-of-balance` as its `reason` and the `transactionId`, `ledgerId`, `currency`, `date` and `sum` of each day left out of balance; one that leaves a transaction with no lines is refused with `transaction-without-lines` and its `transactionId`.
+`update-transaction`'s `lines` are all of the transaction's lines afterwards: an entry with `lineId` keeps that line (preserving its facets) and changes the fields it gives, one without is a new line (which may carry `facetFQNs`/`facetIds`), and a line of the transaction not listed is deleted (removing its facet assignments). So splitting a line into several is one `update-transaction`. `update-line` changes one line without its amount, which would unbalance the transaction. It can move a line's date, ledger or `transactionId` (an existing transaction id or a tempid, never null), which one line can't do and stay in balance, so transaction balance and non-empty transactions are tested at the end of the commit and not as the `update-line` is applied: to move a transaction to another day, move its lines together, with one `update-transaction` or with an `update-line` for each of them in one commit; to move a transaction's lines into another transaction, move them all with `update-line` and delete the emptied transaction with `delete-transaction` (or use the write helper [`merge-transactions`](helpers/merge-transactions.md)). A commit that leaves a transaction unbalanced is refused with `transaction-out-of-balance` as its `reason` and the `transactionId`, `ledgerId`, `commodity`, `date` and `sum` of each day left out of balance; one that leaves a transaction with no lines is refused with `transaction-without-lines` and its `transactionId`.
 
 An example that sets up books and records a transaction from a bank's feed, which can be sent again without recording anything twice, since every create has `ifAbsent` and the transaction carries the bank's id under a unique key:
 
 ```json
-{"exobooksVersion": "0.67.5", "mutations": [
-  {"type": "create-currency", "code": "USD", "description": "US dollar", "ifAbsent": true},
+{"exobooksVersion": "0.69.0", "mutations": [
+  {"type": "create-commodity", "code": "USD", "description": "US dollar", "ifAbsent": true},
   {"type": "create-metadata-key", "name": "bank.id", "unique": true, "description": "The bank's id for a transaction", "ifAbsent": true},
   {"type": "create-ledger", "id": "books", "name": "Marlow Studio LLC", "ifAbsent": true},
   {"type": "create-account", "ledgerId": "books", "parentFQN": "Assets", "name": "Checking", "ifAbsent": true},
   {"type": "create-account", "ledgerId": "books", "parentFQN": "Expenses", "name": "Hosting", "ifAbsent": true},
   {"type": "create-counterparty", "id": "aws", "name": "Amazon Web Services", "ifAbsent": true},
   {"type": "create-transaction", "memo": "AMAZON WEB SERVICES aws.amazon.com", "ifAbsent": true, "metadata": {"bank.id": "txn_8Hq2"}, "lines": [
-    {"ledgerId": "books", "accountFQN": "Assets:Checking", "amount": "-312.58", "currency": "USD", "date": "2026-07-24", "counterpartyId": "aws"},
-    {"ledgerId": "books", "accountFQN": "Expenses:Hosting", "amount": "312.58", "currency": "USD", "date": "2026-07-24", "counterpartyId": "aws"}
+    {"ledgerId": "books", "accountFQN": "Assets:Checking", "amount": "-312.58", "commodity": "USD", "date": "2026-07-24", "counterpartyId": "aws"},
+    {"ledgerId": "books", "accountFQN": "Expenses:Hosting", "amount": "312.58", "commodity": "USD", "date": "2026-07-24", "counterpartyId": "aws"}
   ]}
 ]}
 ```
 
 ### Metadata, and importing safely
 
-Metadata is set with `"metadata": {"key": value}` on whatever a mutation creates, each line included, or with `set-metadata`. A key must be declared first, with `create-metadata-key`. A value is a string, an integer, a number, a boolean (kept as 1 or 0), or an object or array (kept as JSON). A key declared `"unique": true` has at most one row with each value across the whole realm (not per ledger or per feed), which the server enforces.
+Metadata is set with `"metadata": {"key": value}` on a create that lists `metadata` in the table above, each line included, or with `set-metadata`, which is how a commodity gets it (`rowId` its id or tempid). A key must be declared first, with `create-metadata-key`. A value is a string, an integer, a number, a boolean (kept as 1 or 0), or an object or array (kept as JSON). A key declared `"unique": true` has at most one row with each value across the whole realm (not per ledger or per feed), which the server enforces.
 
 `exobooks` is exobooks' own namespace. A name that starts with `exobooks.` is one of the keys exobooks defines, which mean the same in every realm:
 
@@ -208,6 +208,7 @@ Metadata is set with `"metadata": {"key": value}` on whatever a mutation creates
 | `exobooks.plaid.account` | a feed that Plaid fills | The feed's account as Plaid last described it, without its balances |
 | `exobooks.plaid.connection-id` | a feed that Plaid fills | The id of the Plaid connection that fills it, which the feeds of one connection share |
 | `exobooks.plaid.institution` | a feed that Plaid fills | The bank or card issuer the feed's account is at: its `name`, and Plaid's `institutionId` for it |
+| `exobooks.plaid.statement` | a document that is a statement Plaid gave | The statement as Plaid lists it: its `statement_id`, `month` and `year`, and `date_posted`, the day it was posted, if Plaid knows it |
 | `exobooks.plaid.transaction-id` (unique) | a feed line | Plaid's id for the transaction the feed line is |
 
 A realm declares one of them before using it, as it does any key, with `create-metadata-key` and the `name` alone: its description, and whether it is unique, are exobooks' to give, and `update-metadata-key` refuses to change them. Any other name starting with `exobooks.` is refused.
@@ -218,7 +219,7 @@ Every other name is yours to give a meaning to. By convention it is `<namespace>
 
 | Kind of row | Natural key |
 |---|---|
-| A currency | its `code` |
+| A commodity | its `code` |
 | A ledger | its `name` |
 | An account | its path in its ledger, from its parent and its `name` |
 | A counterparty | its `name` |
@@ -230,14 +231,14 @@ Every other name is yours to give a meaning to. By convention it is `<namespace>
 | A document | its content's SHA-256 hash (`document.sha256`) |
 | A link | none: with `ifAbsent` it needs a value for a unique key in its metadata, and is refused without one |
 | A checkpoint | its `ledgerId` and `name` (or `name` alone for a realm-level checkpoint) |
-| A statement | its account, `currency` and `endsOn`; and it is skipped only if it is what the request asks for, and refused if not (below, under "Statements") |
-| A balance assertion | its account, `currency` and `throughDate`; and it is skipped only if its `amount` is also the request's, and refused if not (below, under "Balance assertions") |
+| A statement | its account, `commodity` and `endsOn`; and it is skipped only if it is what the request asks for, and refused if not (below, under "Statements") |
+| A balance assertion | its account, `commodity` and `throughDate`; and it is skipped only if its `amount` is also the request's, and refused if not (below, under "Balance assertions") |
 
 The codes, names and paths in the table are unique, so a create without `ifAbsent` that gives one already taken is refused. A `create-metadata-key` with `ifAbsent` is refused when a key of that name exists and its `unique` is not the request's, which is false if left out.
 
 Unique keys make an import safe to run again: declare one for each external source's IDs and pass it on creates with `ifAbsent`. Values of a unique key are unique across the whole **realm** (not per ledger or feed) — see "Scoping unique metadata keys" in the guide for multi-company scoping patterns.
 
-For a transaction, its own unique keys name the transaction and each line's name that line, and two lines that name the same line are refused. In any create, a key that names a row of another kind is refused, and so is a mix of keys of which some name rows and some don't. With `ifAbsent`, a unique-key match whose structural scope contradicts the request is also refused 400 rather than silently skipped. An account, transaction, line, feed (when given an account, including when the matched feed has no account yet), checkpoint (including ledger-scoped vs. realm-level), or link (when given lines) whose ledgers differ from those the create names, a feed line in another feed, a ledger with a different name, and a facet with a different parent or name are refused with `table`, `rowId` and the row's scope (its `ledgerIds`, its `feedId`, its `name` or its `fqn`) in `data`. A document with different bytes, a statement that isn't what the request asks for, and a balance assertion of another account, currency, day or amount, or resting on another statement than the one the request names, are refused with what each kind's section gives in `data` (below, under "Documents and links", "Statements" and "Balance assertions"). With `ifAbsent`, a line given a tempid must carry a unique key, since that is what names the line when the request runs again.
+For a transaction, its own unique keys name the transaction and each line's name that line, and two lines that name the same line are refused. In any create, a key that names a row of another kind is refused, and so is a mix of keys of which some name rows and some don't. With `ifAbsent`, a unique-key match whose structural scope contradicts the request is also refused 400 rather than silently skipped. An account, transaction, line, feed (when given an account, including when the matched feed has no account yet), checkpoint (including ledger-scoped vs. realm-level), or link (when given lines) whose ledgers differ from those the create names, a feed line in another feed, a ledger with a different name, and a facet with a different parent or name are refused with `table`, `rowId` and the row's scope (its `ledgerIds`, its `feedId`, its `name` or its `fqn`) in `data`. A document with different bytes, a statement that isn't what the request asks for, and a balance assertion of another account, commodity, day or amount, or resting on another statement than the one the request names, are refused with what each kind's section gives in `data` (below, under "Documents and links", "Statements" and "Balance assertions"). With `ifAbsent`, a line given a tempid must carry a unique key, since that is what names the line when the request runs again.
 
 So a rerun of the same import, or a retry after a timeout, changes nothing it already did as long as every create can be found again by its natural key or a unique metadata key (notably `create-feed`, which has no natural key and creates a new feed on every retry without a unique metadata key). Association and metadata mutations (`attach-document`/`detach-document`, `link-feed-line`/`unlink-feed-line`, `link-lines`/`unlink-lines`, `assign-facet`/`unassign-facet`, and `set-metadata`) are inherently idempotent without `ifAbsent` and refuse it as an unknown field; repeating them leaves the books unchanged without listing their positions in `skipped`.
 
@@ -245,7 +246,7 @@ A request sent with `expectedHead` is different: if it was committed and its ans
 
 ### Feeds, and importing from them
 
-A **feed** is a source of transaction data for one account (a bank connection, CSV, or API pull), associated with a ledger account via `accountId` (nullable until set). Each record is a **feed line** (`postedOn`, `amount` in book sign, `currency`, optional `memo` and raw JSON `record`). Feed lines can be updated later if the source revises a record.
+A **feed** is a source of transaction data for one account (a bank connection, CSV, or API pull), associated with a ledger account via `accountId` (nullable until set). Each record is a **feed line** (`postedOn`, `amount` in book sign, `commodity`, optional `memo` and raw JSON `record`). Feed lines can be updated later if the source revises a record.
 
 A bank dates much of what it records twice, so a feed line has two days:
 
@@ -261,10 +262,10 @@ A bank dates much of what it records twice, so a feed line has two days:
 Importing feed line 41 manually:
 
 ```json
-{"exobooksVersion": "0.67.5", "mutations": [
+{"exobooksVersion": "0.69.0", "mutations": [
   {"type": "create-transaction", "memo": "AMAZON WEB SERVICES aws.amazon.com", "lines": [
-    {"id": "bank", "ledgerId": 1, "accountFQN": "Assets:Checking", "amount": "-312.58", "currency": "USD", "date": "2026-07-24"},
-    {"ledgerId": 1, "accountFQN": "Expenses:Hosting", "amount": "312.58", "currency": "USD", "date": "2026-07-24"}
+    {"id": "bank", "ledgerId": 1, "accountFQN": "Assets:Checking", "amount": "-312.58", "commodity": "USD", "date": "2026-07-24"},
+    {"ledgerId": 1, "accountFQN": "Expenses:Hosting", "amount": "312.58", "commodity": "USD", "date": "2026-07-24"}
   ]},
   {"type": "link-feed-line", "lineId": "bank", "feedLineId": 41}
 ]}
@@ -294,13 +295,13 @@ A **checkpoint** names a commit of the realm (`commit`, a UUID). On `create-chec
 
 Checkpoints never permanently lock the books, but a watched checkpoint (one with `throughDate` set) guards its period with a confirmable warning. Each `POST /commit` or `POST /commits/<id>/undo` (including `dryRun: true`) is checked against the watched checkpoints in place when it starts. If the write would change figures covered by a watched checkpoint and `overrideWarnings` does not include `{"type": "checkpoint-changed", "checkpointId": <id>}`, nothing is committed and the request is answered 409 with a `checkpoint-changed` warning in `error.data.warnings` (above, under "Writing: `POST /commit`"). Resending with that override object in `overrideWarnings` and a non-blank `message` commits cleanly and records `overriddenWarnings` on the commit.
 
-Figure-changing edits for a checkpoint `(ledgerId, throughDate)` are those that change any account's net subtree total in some currency on some date on or before `throughDate`, netting all line edits and account moves in the commit together. Net-zero rewrites (such as collapsing a same-day clearing transfer, splitting a line on the same account, currency and date, or moving offsetting sibling accounts together) and harmless edits (memos, counterparties, `at`, facets, metadata, documents, attachments, links, feeds, account descriptions and pure account renames) do not warn.
+Figure-changing edits for a checkpoint `(ledgerId, throughDate)` are those that change any account's net subtree total in some commodity on some date on or before `throughDate`, netting all line edits and account moves in the commit together. Net-zero rewrites (such as collapsing a same-day clearing transfer, splitting a line on the same account, commodity and date, or moving offsetting sibling accounts together) and harmless edits (memos, counterparties, `at`, facets, metadata, documents, attachments, links, feeds, account descriptions and pure account renames) do not warn.
 
 No call compares the books with a checkpoint: read them at both commits. The helper `GET /helpers/accounts`, with `commit` the checkpoint's and `asOf` its `throughDate`, gives the accounts' totals as they were, and without `commit` as they are now. The commits that moved a watched checkpoint's figures since it was created are the ones that overrode its warning, which `GET /commits` gives as their `overriddenWarnings` (below, under "History, and undoing a commit"). The guide's recipe for tax filings, audits and period closes shows both.
 
 ### Statements
 
-A **statement** is what an institution says about one account, with every account beneath it, in one currency, for a period, `startsOn` through `endsOn`: the balances it opens and closes at, and often the totals in and out. An account has at most one statement in a currency ending on a day. A statement carries a `note`, metadata, and documents attached to it (`table`: `statement`, table id 14): its file is a document, attached with `attach-document`.
+A **statement** is what an institution says about one account, with every account beneath it, in one commodity, for a period, `startsOn` through `endsOn`: the balances it opens and closes at, and often the totals in and out. An account has at most one statement in a commodity ending on a day. A statement carries a `note`, metadata, and documents attached to it (`table`: `statement`, table id 14): its file is a document, attached with `attach-document`.
 
 The statement holds the institution's side (these lines, this movement); a balance assertion (below) holds the books' `line.date` balance on a day. They are independent because `line.date` and statement membership (`line.statement_id`) need not fall in the same period.
 
@@ -311,22 +312,26 @@ A statement is recorded when its document arrives, **unreconciled**, and is **re
 Here is a month of a card whose November statement is 30. December's statement is recorded, then reconciled with the lines it lists, and the card's balance is asserted through **November** (one cycle behind, once December's statement has listed November's late-posting charges) on November's statement:
 
 ```json
-{"type": "create-statement", "id": "dec", "ifAbsent": true, "accountId": 21, "currency": "USD",
- "startsOn": "2025-12-01", "endsOn": "2025-12-31",
- "openingBalance": "-1850", "closingBalance": "-2410.75", "positiveTotal": "1850", "negativeTotal": "-2410.75"}
-
-{"type": "update-statement", "statementId": 31, "reconciled": true, "addLines": [5502, 5510, 5514, "interest"]}
-
-{"type": "create-balance-assertion", "ifAbsent": true, "accountId": 21, "currency": "USD",
- "throughDate": "2025-11-30", "amount": "-1892.10", "basisStatementId": 30}
+{"exobooksVersion": "0.69.0", "mutations": [
+  {"type": "create-statement", "id": "dec", "ifAbsent": true, "accountId": 21, "commodity": "USD",
+   "startsOn": "2025-12-01", "endsOn": "2025-12-31",
+   "openingBalance": "-1850", "closingBalance": "-2410.75", "positiveTotal": "1850", "negativeTotal": "-2410.75"},
+  {"type": "create-transaction", "memo": "INTEREST CHARGE", "lines": [
+    {"id": "interest", "accountId": 21, "amount": "-25", "commodity": "USD", "date": "2025-12-31"},
+    {"ledgerId": 1, "accountFQN": "Expenses:Interest", "amount": "25", "commodity": "USD", "date": "2025-12-31"}
+  ]},
+  {"type": "update-statement", "statementId": "dec", "reconciled": true, "addLines": [5502, 5510, 5514, "interest"]},
+  {"type": "create-balance-assertion", "ifAbsent": true, "accountId": 21, "commodity": "USD",
+   "throughDate": "2025-11-30", "amount": "-1892.10", "basisStatementId": 30}
+]}
 ```
 
-**A reconciled statement ties.** It gives a movement, by both balances or by both totals, and where it has all four they agree: its closing balance less its opening one is its two totals summed. That is asked when it is reconciled and not before. Its lines are in its account or beneath it, in its currency, and sum to the movement. Where it gives a total, its lines on that side sum to it, so a pair of lines that cancel is not put on unseen. With no lines, it gives both totals and they are zero. An unreconciled statement has no lines. Nothing is asked of its lines' dates, of the statement before it, or of the books' balance.
+**A reconciled statement ties.** It gives a movement, by both balances or by both totals, and where it has all four they agree: its closing balance less its opening one is its two totals summed. That is asked when it is reconciled and not before. Its lines are in its account or beneath it, in its commodity, and sum to the movement. Where it gives a total, its lines on that side sum to it, so a pair of lines that cancel is not put on unseen. With no lines, it gives both totals and they are zero. An unreconciled statement has no lines. Nothing is asked of its lines' dates, of the statement before it, or of the books' balance.
 
 The tie is tested at the end of a commit (above, under "Writing: `POST /commit`"), on the statements the commit touched, so that a line and the figure it belongs to can be corrected in one commit. A commit that would leave a statement not tying changes nothing and is answered 400, with `statement-out-of-balance` in `broken`. Here December's lines are one charge of 25 short:
 
 ```json
-{"reason": "statement-out-of-balance", "statementId": 31, "ledgerId": 1, "accountId": 21, "currency": "USD",
+{"reason": "statement-out-of-balance", "statementId": 31, "ledgerId": 1, "accountId": 21, "commodity": "USD",
  "openingBalance": "-1850", "closingBalance": "-2410.75", "positiveTotal": "1850", "negativeTotal": "-2410.75",
  "lineSummary": {"count": 23, "positiveTotal": "1850", "negativeTotal": "-2385.75", "net": "-535.75"},
  "offBy": "25", "negativeTotalOffBy": "25"}
@@ -340,26 +345,26 @@ It gives the statement's figures under their own names, those it has, and what i
 | `positiveTotalOffBy`, `negativeTotalOffBy` | The lines' total on that side less the statement's. A statement whose net ties and whose totals don't has these two and no `offBy`. |
 | `totalsOffBy` | The statement's two totals summed, less the movement its balances give: its own four figures disagree, as when one was misread. |
 | `totalsSwapped` | True when the statement has no discrepancy, at least one side total disagrees, and the lines' positive and negative totals match `-negativeTotal` and `-positiveTotal` (the two totals were entered swapped with reversed signs). |
-| `linesOutsideAccount`, `linesInOtherCurrency` | The ids of the lines on it that aren't in its account or beneath it, or aren't in its currency. |
+| `linesOutsideAccount`, `linesInOtherCommodity` | The ids of the lines on it that aren't in its account or beneath it, or aren't in its commodity. |
 
-**Statements don't nest.** An account has no statement in a currency while an account above it or beneath it has one: a card's statement covers its cardholders' sub-accounts, and none of them has a statement of its own. So an account can't be moved out from under a statement's account while it holds lines on that statement, which the tie refuses, nor to where one statement's account would be under another's. This is tested at the end of a commit too, and its entry in `broken` is `statement-nested-under-statement`, with the `statementId`, `ledgerId`, `accountId` and `currency` of the lower account's statement, and the `aboveStatementId` and `aboveAccountId` of the one above it. An account that has statements can't be deleted.
+**Statements don't nest.** An account has no statement in a commodity while an account above it or beneath it has one: a card's statement covers its cardholders' sub-accounts, and none of them has a statement of its own. So an account can't be moved out from under a statement's account while it holds lines on that statement, which the tie refuses, nor to where one statement's account would be under another's. This is tested at the end of a commit too, and its entry in `broken` is `statement-nested-under-statement`, with the `statementId`, `ledgerId`, `accountId` and `commodity` of the lower account's statement, and the `aboveStatementId` and `aboveAccountId` of the one above it. An account that has statements can't be deleted.
 
 **What nobody can explain is the statement's discrepancy.** When the lines a statement lists don't account for its movement and the difference can't be found, book the difference as one line in the statement's account whose other side is under `Unknown`, put it on the statement, and name it as `discrepancyLineId`, which is one of the lines the same mutation puts on. It is not zero, is dated in the statement's period, and is in a transaction whose one other line is under `Unknown`. That is asked when it is marked and not after, so the other side can move out of `Unknown` later, which is how a discrepancy is written off, and the mark stays. A statement with a discrepancy is held to its net movement only, and not to its totals. Un-reconciling the statement clears the mark and leaves the line, and so does taking the line off it.
 
-**A reconciled statement isn't changed quietly.** A `POST /commit` or `POST /commits/<id>/undo` (including `dryRun: true`) is answered 409 with a `statement-changed` warning (above, under "Writing: `POST /commit`") for each statement that was reconciled when the write began, if what the write does in all is to un-reconcile it or delete it; to change its account, currency, period or figures; to put a line on it or take one off; to change which line is its discrepancy; or to change the account, currency or amount of a line on it, or delete one:
+**A reconciled statement isn't changed quietly.** A `POST /commit` or `POST /commits/<id>/undo` (including `dryRun: true`) is answered 409 with a `statement-changed` warning (above, under "Writing: `POST /commit`") for each statement that was reconciled when the write began, if what the write does in all is to un-reconcile it or delete it; to change its account, commodity, period or figures; to put a line on it or take one off; to change which line is its discrepancy; or to change the account, commodity or amount of a line on it, or delete one:
 
 ```json
 {"type": "statement-changed",
  "override": {"type": "statement-changed", "statementId": 31},
  "message": "Would change statement 31, which is reconciled, of Liabilities:Visa in USD for 2025-12-01 through 2025-12-31: it would put line 5531 on it.",
- "data": {"statementId": 31, "ledgerId": 1, "accountId": 21, "currency": "USD", "startsOn": "2025-12-01", "endsOn": "2025-12-31"}}
+ "data": {"statementId": 31, "ledgerId": 1, "accountId": 21, "commodity": "USD", "startsOn": "2025-12-01", "endsOn": "2025-12-31"}}
 ```
 
 The statement must still tie when the commit ends: the override is for a change that has a reason, such as a statement the bank reissued, and not for a statement left out of balance. So the amount of a line on a reconciled statement changes only together with the figure that makes it tie, in one commit, with the override; changed alone, it is `statement-out-of-balance`. The date, memo, counterparty, facets, metadata and links of a line on it, the other lines of that line's transaction, and the statement's own note, facets, metadata and documents stay free.
 
 The warning is tested on the write's net row changes, not mutation by mutation, so a line taken off and put back as it was is no change. An undo is a commit, held to the tie and to this warning in the same way: an undo of an update restores only the columns the update changed, and could otherwise put an old amount back on a line reconciled since.
 
-With `ifAbsent`, a `create-statement` whose metadata gives no value for a unique key finds the statement that exists by its account, currency and `endsOn`. It is skipped only if that statement is what the request asks for: of that account, currency and period, with those figures, compared as numbers, and, if the request asks for it reconciled, reconciled with exactly those lines and that discrepancy. Otherwise the request is refused 400, with the `statementId` and, as `differs`, the fields in which the statement differs, since skipping it would leave a statement unreconciled behind an answer that said the request was applied.
+With `ifAbsent`, a `create-statement` whose metadata gives no value for a unique key finds the statement that exists by its account, commodity and `endsOn`. It is skipped only if that statement is what the request asks for: of that account, commodity and period, with those figures, compared as numbers, and, if the request asks for it reconciled, reconciled with exactly those lines and that discrepancy. Otherwise the request is refused 400, with the `statementId` and, as `differs`, the fields in which the statement differs, since skipping it would leave a statement unreconciled behind an answer that said the request was applied.
 
 The core has no read of its own for statements; `POST /query` reads `statement`, and [`GET /helpers/statements`](helpers/statements.md) computes each statement's `lineSummary` and, for a reconciled statement with a `closingBalance`, its `bridge` (`bookBalance` vs. `closingBalance`). Nothing stored depends on the bridge.
 
@@ -367,18 +372,18 @@ Some things are deliberately not enforced on writes: consecutive statements need
 
 ### Balance assertions
 
-A **balance assertion** is a claim about the books that came from outside them: that an account, with every account beneath it, held `amount` of `currency` at the end of the day `throughDate`. It says where the figure came from: in `note` ("Payoff letter of 2025-06-30 from the lender", "QuickBooks' balance when the books were moved"), by `basisStatementId`, the statement it rests on (below), or both. One with no basis needs a `note`. The account can be a placeholder or a root, since the claim is about everything beneath it. An account has at most one assertion for a currency and a day. An assertion carries metadata, and documents attached to it (`table`: `balance_assertion`, table id 15), such as the lender's letter.
+A **balance assertion** is a claim about the books that came from outside them: that an account, with every account beneath it, held `amount` of `commodity` at the end of the day `throughDate`. It says where the figure came from: in `note` ("Payoff letter of 2025-06-30 from the lender", "QuickBooks' balance when the books were moved"), by `basisStatementId`, the statement it rests on (below), or both. One with no basis needs a `note`. The account can be a placeholder or a root, since the claim is about everything beneath it. An account has at most one assertion for a commodity and a day. An assertion carries metadata, and documents attached to it (`table`: `balance_assertion`, table id 15), such as the lender's letter.
 
 ```json
-{"type": "create-balance-assertion", "ledgerId": 1, "accountFQN": "Liabilities:Visa", "currency": "USD",
+{"type": "create-balance-assertion", "ledgerId": 1, "accountFQN": "Liabilities:Visa", "commodity": "USD",
  "throughDate": "2025-11-30", "amount": "-1892.10", "note": "November's statement, closing balance plus the two Nov 30 charges listed on December's statement"}
 ```
 
-An assertion is **true** at a commit when the amounts of the lines in its account and every account beneath it, in its currency, dated on or before `throughDate` (by `line.date`), sum to its `amount`; with no such lines the sum is zero. The two are compared numerically using each line's own amount (never `line_conversion`). For statements with timing differences, [`GET /helpers/statements`](helpers/statements.md) computes this figure as `bridge.bookBalance`. Before asserting against a statement, check `bridge.onNoStatement.count == 0` and `bridge.unexplained == "0"`: on cards or instant-dated bank accounts, hold back the assertion one statement cycle until the next statement lists post-cutoff lines (otherwise [`GET /helpers/problems`](helpers/problems.md) flags every line in `onNoStatement` as `stranded-line`; see the guide's recipe for reconciling bank, card, and vendor statements).
+An assertion is **true** at a commit when the amounts of the lines in its account and every account beneath it, in its commodity, dated on or before `throughDate` (by `line.date`), sum to its `amount`; with no such lines the sum is zero. The two are compared numerically using each line's own amount (never `line_conversion`). For statements with timing differences, [`GET /helpers/statements`](helpers/statements.md) computes this figure as `bridge.bookBalance`. Before asserting against a statement, check `bridge.onNoStatement.count == 0` and `bridge.unexplained == "0"`: on cards or instant-dated bank accounts, hold back the assertion one statement cycle until the next statement lists post-cutoff lines (otherwise [`GET /helpers/problems`](helpers/problems.md) flags every line in `onNoStatement` as `stranded-line`; see the guide's recipe for reconciling bank, card, and vendor statements).
 
 An assertion may be created untrue, and nothing refuses it: a figure taken from outside is often entered before the books reach it.
 
-**An assertion can rest on a statement.** `basisStatementId` names the statement the figure was checked against: one that is reconciled when it is named, of the assertion's account and currency, whose `endsOn` is the assertion's `throughDate`. While it is named, the statement can't be deleted, nor its account, currency or `endsOn` changed, by a mutation or by an undo. It can be un-reconciled, which leaves the assertion guarding its balance. Undoing a commit that later removed or changed that basis restores the historical provenance even if the statement has since been un-reconciled, provided the statement still matches the assertion's account, currency, and `throughDate`. The basis records what the writer rested the figure on, and is never worked out from the dates: a figure taken from a lender's letter doesn't come to rest on a statement because one was later recorded for that day. `update-balance-assertion` gives an assertion a basis, or with null takes it away, and changing a basis triggers no warning.
+**An assertion can rest on a statement.** `basisStatementId` names the statement the figure was checked against: one that is reconciled when it is named, of the assertion's account and commodity, whose `endsOn` is the assertion's `throughDate`. While it is named, the statement can't be deleted, nor its account, commodity or `endsOn` changed, by a mutation or by an undo. It can be un-reconciled, which leaves the assertion guarding its balance. Undoing a commit that later removed or changed that basis restores the historical provenance even if the statement has since been un-reconciled, provided the statement still matches the assertion's account, commodity, and `throughDate`. The basis records what the writer rested the figure on, and is never worked out from the dates: a figure taken from a lender's letter doesn't come to rest on a statement because one was later recorded for that day. `update-balance-assertion` gives an assertion a basis, or with null takes it away, and changing a basis triggers no warning.
 
 **While an assertion is true, it guards its balance.** A `POST /commit` or `POST /commits/<id>/undo` (including `dryRun: true`) that would leave untrue an assertion that existed and was true when the write began is answered 409 with a `balance-assertion-untrue` warning (above, under "Writing: `POST /commit`"), and commits nothing:
 
@@ -386,28 +391,28 @@ An assertion may be created untrue, and nothing refuses it: a figure taken from 
 {"type": "balance-assertion-untrue",
  "override": {"type": "balance-assertion-untrue", "balanceAssertionId": 7},
  "message": "Would leave balance assertion 7, which is true now, untrue: it asserts that Liabilities:Visa held -1892.1 in USD through 2025-11-30, and the books would have -1917.1.",
- "data": {"balanceAssertionId": 7, "ledgerId": 1, "accountId": 21, "currency": "USD", "throughDate": "2025-11-30", "asserted": "-1892.1", "wouldBe": "-1917.1"}}
+ "data": {"balanceAssertionId": 7, "ledgerId": 1, "accountId": 21, "commodity": "USD", "throughDate": "2025-11-30", "asserted": "-1892.1", "wouldBe": "-1917.1"}}
 ```
 
-What can trigger it is the write's net change to the balance: lines added, deleted or changed in the account or beneath it, in the currency, on or before the day, and accounts moved in or out from under it. It guards the balance and not the lines, so a write that leaves the balance as it was is accepted, whatever it does to the lines: an opening balance replaced by the history behind it, two lines that cancel, a line moved between two sub-accounts. A line after the day, in another currency, or in an account outside the subtree triggers nothing, and neither does an assertion the write itself creates, or one that was already untrue.
+What can trigger it is the write's net change to the balance: lines added, deleted or changed in the account or beneath it, in the commodity, on or before the day, and accounts moved in or out from under it. It guards the balance and not the lines, so a write that leaves the balance as it was is accepted, whatever it does to the lines: an opening balance replaced by the history behind it, two lines that cancel, a line moved between two sub-accounts. A line after the day, in another commodity, or in an account outside the subtree triggers nothing, and neither does an assertion the write itself creates, or one that was already untrue.
 
 One line can leave many assertions untrue: a charge found long after it happened moves every asserted balance of its account since that day, and of each account above it that has assertions. The 409 has a warning for every one of them, and each warning's `wouldBe` is the amount that assertion would have to assert to stay true.
 
-**Changing an assertion's figure, or deleting it, needs a reason too.** A write whose net effect is to change an existing assertion's `amount`, or to delete the assertion, true or untrue, is answered 409 with `balance-assertion-changed`, whose `data` has `balanceAssertionId`, `ledgerId`, `accountId`, `currency`, `throughDate`, `from` and `to`, `to` null for a deletion. `update-balance-assertion` always takes a `note`, with or without an `amount`, so that a figure is never changed under the note of where the figure before it came from: say where the new one comes from. Changing only its `note` triggers nothing, and neither does deleting an assertion that the same commit created.
+**Changing an assertion's figure, or deleting it, needs a reason too.** A write whose net effect is to change an existing assertion's `amount`, or to delete the assertion, true or untrue, is answered 409 with `balance-assertion-changed`, whose `data` has `balanceAssertionId`, `ledgerId`, `accountId`, `commodity`, `throughDate`, `from` and `to`, `to` null for a deletion. `update-balance-assertion` always takes a `note`, with or without an `amount`, so that a figure is never changed under the note of where the figure before it came from: say where the new one comes from. Changing only its `note` triggers nothing, and neither does deleting an assertion that the same commit created.
 
 Either warning is overridden as any is: resend the request with the warning's `override` in `overrideWarnings` and a `message` saying why. There are two ways past a true assertion that a real correction has to move, such as a charge that turns up after its month was asserted:
 
 - Correct the figures in the same commit. One commit that writes the late line and, with `update-balance-assertion`, gives each assertion it moves its new `amount`, which is the `wouldBe` of that assertion's warning, and a `note` of what that figure was checked against, leaves every assertion true, so it triggers only `balance-assertion-changed`, once for each. This is the way to write a correction whose new balances you have checked.
 - Override `balance-assertion-untrue`. The write commits and the assertion is left untrue, and every answer counts it, until its figure or the books are put right.
 
-With `ifAbsent`, a `create-balance-assertion` whose metadata gives no value for a unique key finds the assertion that exists by its account, currency and day. It is skipped only if that assertion's `amount` is also the request's, as a number, and, when the request names a basis, the assertion rests on that statement (an exact replay skips even if that retained basis statement has since been un-reconciled, whereas creating a new assertion on an un-reconciled statement is refused). If it differs the request is refused 400, with the `balanceAssertionId`, `accountId`, `throughDate` and `amount` it has, or its `balanceAssertionId` and `basisStatementId`, in the error's `data`, since skipping it would leave the old figure standing behind an answer that said the request was applied.
+With `ifAbsent`, a `create-balance-assertion` whose metadata gives no value for a unique key finds the assertion that exists by its account, commodity and day. It is skipped only if that assertion's `amount` is also the request's, as a number, and, when the request names a basis, the assertion rests on that statement (an exact replay skips even if that retained basis statement has since been un-reconciled, whereas creating a new assertion on an un-reconciled statement is refused). If it differs the request is refused 400, with the `balanceAssertionId`, `accountId`, `throughDate` and `amount` it has, or its `balanceAssertionId` and `basisStatementId`, in the error's `data`, since skipping it would leave the old figure standing behind an answer that said the request was applied.
 
 An assertion that isn't true is **untrue**. Which ones are untrue is worked out from the books at a commit and is not stored, so it can't be written, and an assertion stops being untrue when the books or its figure are put right. An untrue assertion never refuses a write: that an assertion is true is false of correct books for a while, and a refusal would stop the work that puts it right. What is refused is the write that would make a true assertion untrue.
 
 An untrue assertion is given as an object:
 
 ```json
-{"balanceAssertionId": 7, "ledgerId": 1, "accountId": 21, "currency": "USD",
+{"balanceAssertionId": 7, "ledgerId": 1, "accountId": 21, "commodity": "USD",
  "throughDate": "2025-11-30", "asserted": "-1892.1", "bookBalance": "-1917.1", "offBy": "-25"}
 ```
 
@@ -435,7 +440,7 @@ For convenience reads (`ledgers`, `accounts`, `facets`, `statements`, `standings
 ### SQL: `POST /query`
 
 ```json
-{"exobooksVersion": "0.67.5", "commit": "<id>", "queries": [
+{"exobooksVersion": "0.69.0", "commit": "<id>", "queries": [
   {"sql": "SELECT date, memo FROM line WHERE account_id = ? ORDER BY date", "params": [6]},
   {"sql": "SELECT count(*) FROM line WHERE account_id = ?", "params": [6]}]}
 ```
@@ -464,11 +469,11 @@ The tables are the ledger schema's: `schema.sql`, in the docs beside the API doc
   - A number with a decimal point is exact when it is directly beside a bigdec: in a comparison, in `BETWEEN` or `IN`, in arithmetic with it, or among the values of `coalesce`, `CASE`, `max` and the like. Anywhere else it is SQLite's floating point, and using that with a bigdec is an error: `amount < 0.1 + 0.2` is refused, and `amount < bigdec('0.3')` is what to write.
   - Text is never a bigdec, so a string or a `?` beside a bigdec is an error. `bigdec('12.50')` and `bigdec(?)` make a bigdec from text or an integer, with `params` holding the amount as a string, as everywhere in this API. A JSON number with a decimal point or an exponent, such as `5.5` or `5.0`, is floating point, so `bigdec(?)` refuses it.
   - `||`, `LIKE`, `CAST(amount AS TEXT)` and text functions such as `upper` and `substr` take a bigdec's text. `printf` and `format` take a bigdec with `%s` or `%.Nf`. A function that does neither, such as `date` or `json_object`, refuses a bigdec: give it `bigdec_text(amount)`.
-  - Integer division is SQLite's: if `n` and `m` are integer columns, `amount * (n / m)` multiplies by `n / m` truncated toward zero. Write `amount * bigdec(n) / m` for the exact quotient.
+  - Integer division is SQLite's: if `n` and `m` are integer columns, `amount * (n / m)` multiplies by `n / m` truncated toward zero. `amount * bigdec(n) / m` doesn't truncate. Bigdec division, and `avg`, round to 34 significant digits, half to even.
   - A compound `SELECT`, such as a `UNION`, whose parts put a whole number and a bigdec in one column makes the column a bigdec in every part. When the server rewrites a compound's result column, as it does for arithmetic or an aggregate on a bigdec or for that whole number, order the compound by a result column's alias or number, `ORDER BY 1`: an expression such as `ORDER BY x + 1` is refused, since SQLite matches it to a result column as written.
   - `metadata.value` and `json_extract(...)` can hold anything, so an amount stored there is made a bigdec with `bigdec(...)`: `bigdec(json_extract(value, '$.total'))`.
   - The `bigdec_` functions can be called too: `bigdec_sum`, `bigdec_avg`, `bigdec_abs`, `bigdec_neg`, `bigdec_add`, `bigdec_sub`, `bigdec_mul`, `bigdec_div`, `bigdec_round(x, n)`, `bigdec_text(x)` and `bigdec_text(x, n)`.
-- Metadata is the table `metadata (table_id, row_id, key_id, value)`, with the keys in `metadata_key`. Table ids: 1 ledger, 2 account, 3 transaction, 4 line, 5 counterparty, 6 facet, 7 currency, 9 feed, 10 feed_line, 11 document, 12 link, 13 checkpoint, 14 statement, 15 balance_assertion. Select `value` as it is: a value written as a string, a number or a boolean comes back as one. Each transaction's `bank.id`, for example:
+- Metadata is the table `metadata (table_id, row_id, key_id, value)`, with the keys in `metadata_key`. Table ids: 1 ledger, 2 account, 3 transaction, 4 line, 5 counterparty, 6 facet, 7 commodity, 9 feed, 10 feed_line, 11 document, 12 link, 13 checkpoint, 14 statement, 15 balance_assertion. Select `value` as it is: a value written as a string or a number comes back as one, and a boolean as 1 or 0, the same as those integers. Each transaction's `bank.id`, for example:
 
   ```sql
   SELECT t.id, t.memo, m.value FROM transaction t
@@ -507,7 +512,7 @@ The `commit` outside the list is the latest one. In the list, `message`, `author
 ### Undoing a commit: `POST /commits/<id>/undo`
 
 ```json
-{"exobooksVersion": "0.67.5", "message": "Entered twice, as Ada pointed out", "dryRun": false, "expectedHead": "<id>", "overrideWarnings": [...], "queriesAfter": [...]}
+{"exobooksVersion": "0.69.0", "message": "Entered twice, as Ada pointed out", "dryRun": false, "expectedHead": "<id>", "overrideWarnings": [...], "queriesAfter": [...]}
 ```
 
 Undoing a commit writes the inverse of its changes as a new commit, so nothing leaves the history, and an undo can itself be undone. `exobooksVersion`, `message`, `dryRun`, `expectedHead`, `overrideWarnings` and `queriesAfter` work as they do on `POST /commit`, and the answer is a commit's, with `undid` the commit undone. So an undo can end with queries too, answered as `queryResults` from the books as the undo leaves them, or would leave them, on a dry run (above, under "Ending a commit with queries"). A commit that changed nothing has nothing to undo: no commit is made and the answer has `"unchanged": true`.
@@ -533,14 +538,14 @@ An undo applies only if it can be done cleanly. Later commits may have changed o
 | `account-nested-under-itself` | An account would end up beneath itself. |
 | `unique-value-shared` | Two rows would have the same value for the unique metadata key in `key`. |
 | `transaction-without-lines` | A transaction would have no lines left. |
-| `transaction-out-of-balance` | A transaction's lines would no longer sum to zero in each ledger, currency and date. |
+| `transaction-out-of-balance` | A transaction's lines would no longer sum to zero in each ledger, commodity and date. |
 | `account-closed-before-opened` | An account's closing date would come before its opening date. |
 | `statement-out-of-balance` | The statement in `key` would no longer tie: a reconciled one to its lines, or an unreconciled one by having lines (above, under "Statements"). |
-| `statement-nested-under-statement` | The account of the statement in `key` would have a statement while an account above it has one in the same currency. |
+| `statement-nested-under-statement` | The account of the statement in `key` would have a statement while an account above it has one in the same commodity. |
 | `checkpoint-through-date-without-ledger` | A checkpoint would have `through_date` set with no `ledger_id`. |
 | `checkpoint-duplicate-name` | Two realm-level checkpoints would share the same `name`. |
 | `checkpoint-ledger-not-at-commit` | A checkpoint would have a `ledger_id` whose ledger did not exist at its `commit_id`. |
-| `balance-assertion-off-its-statement` | The balance assertion in `key` would rest on a statement of another account or currency, or one that ends on another day than its `throughDate`. |
+| `balance-assertion-off-its-statement` | The balance assertion in `key` would rest on a statement of another account or commodity, or one that ends on another day than its `throughDate`. |
 | `facet-duplicate-root-name` | Two root facets would share the same `name`. |
 | `facet-nested-under-itself` | A facet would end up beneath itself. |
 | `facet-on-placeholder` | The placeholder facet in `key` would be assigned to a row. |
