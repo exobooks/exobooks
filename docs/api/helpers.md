@@ -33,7 +33,7 @@ Before the core commit runs, the helper reads the books as they are at the lates
 Each helper's page says what it takes and what it does, and gives the queries and core mutations it is made of. Read the page of a helper before you first call it; the others you can leave unread.
 
 - [ledgers](helpers/ledgers.md): `GET /helpers/ledgers`, the realm's ledgers, each with its id, its name and a count of its problems.
-- [accounts](helpers/accounts.md): `GET /helpers/accounts?ledgerId=<id>`, a ledger's accounts as a tree, each with its id, its fully qualified name and its totals by currency, as of a day with `?asOf`.
+- [accounts](helpers/accounts.md): `GET /helpers/accounts?ledgerId=<id>`, a ledger's accounts as a tree, each with its id, its fully qualified name and its totals by commodity, as of a day with `?asOf`.
 - [facets](helpers/facets.md): `GET /helpers/facets`, the realm's facets as a tree, each with its id, its fully qualified name, its root and its effective cardinality.
 - [problems](helpers/problems.md): `GET /helpers/problems`, the books' problems, which are what in them wants looking into: the balance assertions that aren't true, the stranded lines and the statements whose bridge leaves something unexplained, narrowed with `?type`, `?ledgerId` and `?accountId`.
 - [standings](helpers/standings.md): `GET /helpers/standings`, where each account stands: whether its balance assertions are true, and the days it is asserted and reconciled through, narrowed with `?ledgerId` and `?accountId`.

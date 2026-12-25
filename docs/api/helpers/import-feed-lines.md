@@ -5,7 +5,7 @@ A write helper used as a mutation in `POST /commit` (see `POST /commit` in the c
 Importing all unimported, non-excluded lines of feed 1 into `Unknown:Uncategorized`:
 
 ```json
-{"exobooksVersion": "0.67.5",
+{"exobooksVersion": "0.69.0",
  "message": "Import October checking feed lines as uncategorized",
  "mutations": [
    {"type": "import-feed-lines",
@@ -18,7 +18,7 @@ Importing all unimported, non-excluded lines of feed 1 into `Unknown:Uncategoriz
 Importing specific feed lines directly to a known expense account:
 
 ```json
-{"exobooksVersion": "0.67.5",
+{"exobooksVersion": "0.69.0",
  "message": "Import AWS hosting charges",
  "mutations": [
    {"type": "import-feed-lines",
@@ -43,8 +43,8 @@ Importing specific feed lines directly to a known expense account:
 
 For each feed line being imported, the helper creates a two-line transaction whose `memo` is the feed line's `memo` (omitted when null):
 
-- A line on the feed's account (`feed.account_id`) with the feed line's `amount`, `currency`, `date` and optional `at`, linked to the feed line with `link-feed-line`.
-- An offset line on `offsetAccountId` / `offsetAccountFQN` (in the feed's ledger) with the negated `amount`, the same `currency` and `date`, and no `at`.
+- A line on the feed's account (`feed.account_id`) with the feed line's `amount`, `commodity`, `date` and optional `at`, linked to the feed line with `link-feed-line`.
+- An offset line on `offsetAccountId` / `offsetAccountFQN` (in the feed's ledger) with the negated `amount`, the same `commodity` and `date`, and no `at`.
 
 Each line's `date` and the feed-account line's `at` follow the four-step dating rule (see "Feeds, and importing from them" in the core's documentation, and "When it happened, and when the bank posted it" in the guide):
 
@@ -78,9 +78,9 @@ Read the feed's unimported, non-excluded feed lines:
 
 ```sql
 SELECT fl.id, fl.feed_id, fl.posted_on, fl.posted_at, fl.transacted_on, fl.transacted_at,
-       fl.amount, c.code AS currency, fl.memo
+       fl.amount, c.code AS commodity, fl.memo
 FROM feed_line fl
-JOIN currency c ON c.id = fl.currency_id
+JOIN commodity c ON c.id = fl.commodity_id
 WHERE fl.feed_id = ?1 AND fl.is_excluded = 0
   AND NOT EXISTS (SELECT 1 FROM line_feed_line x WHERE x.feed_line_id = fl.id)
 ORDER BY fl.posted_on, fl.id
@@ -91,17 +91,17 @@ When `feedLineIds` is given, it runs one query (`?1` = `feedLineIds` as a JSON a
 ```sql
 SELECT fl.id, fl.feed_id, f.account_id, a.ledger_id,
        fl.posted_on, fl.posted_at, fl.transacted_on, fl.transacted_at,
-       fl.amount, c.code AS currency, fl.memo, fl.is_excluded,
+       fl.amount, c.code AS commodity, fl.memo, fl.is_excluded,
        EXISTS (SELECT 1 FROM line_feed_line x WHERE x.feed_line_id = fl.id) AS is_imported
 FROM feed_line fl
 JOIN feed f ON f.id = fl.feed_id
 LEFT JOIN account a ON a.id = f.account_id
-JOIN currency c ON c.id = fl.currency_id
+JOIN commodity c ON c.id = fl.commodity_id
 WHERE fl.id IN (SELECT value FROM json_each(?1))
 ORDER BY fl.id
 ```
 
 It then expands into two core mutations for each feed line (in `(posted_on, id)` order for `feedId`, or the order given in `feedLineIds`):
 
-1. `{"type": "create-transaction", "memo": <memo>, "lines": [{"id": <internal-tempid>, "accountId": <feed.account_id>, "amount": <amount>, "currency": <currency>, "date": <date>, "at": <at>}, {"ledgerId": <account.ledger_id>, "accountId": <offsetAccountId> | "accountFQN": <offsetAccountFQN>, "amount": <-amount>, "currency": <currency>, "date": <date>}]}` (`memo` and `at` omitted when null).
+1. `{"type": "create-transaction", "memo": <memo>, "lines": [{"id": <internal-tempid>, "accountId": <feed.account_id>, "amount": <amount>, "commodity": <commodity>, "date": <date>, "at": <at>}, {"ledgerId": <account.ledger_id>, "accountId": <offsetAccountId> | "accountFQN": <offsetAccountFQN>, "amount": <-amount>, "commodity": <commodity>, "date": <date>}]}` (`memo` and `at` omitted when null).
 2. `{"type": "link-feed-line", "lineId": <internal-tempid>, "feedLineId": <feed_line.id>}`.

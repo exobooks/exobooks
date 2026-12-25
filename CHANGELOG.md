@@ -6,6 +6,26 @@ change the API, and this file says how. A release's jar is named `exobooks-<vers
 and a running server gives its version as the first line it prints and as `version` in the
 answer to `GET /api/status`.
 
+## 0.69.0 (2026-12-24)
+
+The jar is `exobooks-0.69.0.jar`. The numbers 0.67.6 to 0.68.1 have no jar: what they changed for
+the ledger and its documentation is listed here. Books made with an earlier version are migrated
+when this version starts on them.
+
+### Breaking
+
+- A request that declares an `exobooksVersion` before 0.69.0 is answered 409: 0.69.0 breaks what came before.
+- **A currency is now called a commodity:** what an amount is a quantity of, USD and shares of NVDA alike, has one name in the schema and the API, the word Ledger and Beancount use, where it was `currency`. In SQL, the table `currency` is `commodity`, and the column `currency_id` is `commodity_id` on `line`, `line_conversion`, `feed_line`, `statement` and `balance_assertion`. In `POST /commit`, `create-currency` is `create-commodity`, the field `currency` is `commodity` on a line, a feed line, a statement and a balance assertion, and a row of the table is named with `"table": "commodity"`. In answers, every `currency` is `commodity`: in the helpers' rows and the SQL on their pages, in the `data` of warnings and refusals, and in the rows of a commit's `changes`; a statement's `linesInOtherCurrency` is `linesInOtherCommodity`. In the UI, a report's `?currency=` is `?commodity=`, and a link saved with `?currency=` shows the report in the ledger's most used commodity. Nothing else about one changes: it keeps its id, its code and its table ID, 7. Existing books are migrated when this version starts on them.
+
+### Added
+
+- **A new official metadata key, `exobooks.plaid.statement`,** for a document that is a statement Plaid gave: the statement as Plaid lists it. The hosted version's Plaid integration sets it; `docs/api/core.md` lists it with the others.
+
+### Guide
+
+- Corrected the documentation where it differed from the server. In `docs/api/core.md`: decimal division and averages round to 34 significant digits, half to even, so `amount * bigdec(n) / m` avoids integer truncation but isn't always exact; a boolean metadata value reads back as 1 or 0; and `"metadata"` goes on the creates that list it, which `create-commodity` and `create-metadata-key` don't, a commodity getting metadata by `set-metadata`. The statement example there is now a whole request that is accepted. In `docs/guide.md`: a feed line's `postedOn` is the day the institution posted it to the account, as `docs/api/core.md` says.
+- The recipe for reconciling statements has a section, “Where statements come from”: settle with your user, account by account, whether each statement comes from Plaid on the hosted version, from the institution's API or site, or from the user's own downloads and scans.
+
 ## 0.67.5 (2026-12-23)
 
 The jar is `exobooks-0.67.5.jar`. The numbers 0.25.0 to 0.67.4 have no jar: what they changed for the

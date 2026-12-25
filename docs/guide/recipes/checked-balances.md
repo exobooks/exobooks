@@ -1,6 +1,6 @@
 # Pinning a balance you have checked, and what to do when a write would move it
 
-A **balance assertion** (`balance_assertion`, table ID 15) pins an account subtree's `line.date`-based book balance for a currency through a day ("Balance assertions", in the core's documentation).
+A **balance assertion** (`balance_assertion`, table ID 15) pins an account subtree's `line.date`-based book balance for a commodity through a day ("Balance assertions", in the core's documentation).
 
 ## Basis and evidence
 
@@ -13,7 +13,7 @@ A **balance assertion** (`balance_assertion`, table ID 15) pins an account subtr
 A commit that would make a currently true assertion untrue is refused 409 with `balance-assertion-untrue` (`asserted` and `wouldBe` for every affected assertion, including parent accounts and later dates). Rehearse edits touching checked periods with `dryRun: true`, and inspect each warning before deciding how to proceed:
 
 - **The write itself is wrong (most common):** Check `wouldBe - asserted` for a duplicate import, wrong date, or wrong account. Fix the write rather than overriding or altering the assertion.
-- **Valid net-zero reorganization:** Replacing an opening balance with detailed history, splitting a lump line, or moving lines between sub-accounts triggers no `balance-assertion-untrue` warning **for any assertion whose `(subtree, currency, throughDate)` net balance is unchanged**, provided the deletion and replacement are in **one commit**. (A single commit that preserves a parent's balance can still trigger warnings on an asserted child account, an earlier `throughDate`, a reconciled statement, or a watched checkpoint.)
+- **Valid net-zero reorganization:** Replacing an opening balance with detailed history, splitting a lump line, or moving lines between sub-accounts triggers no `balance-assertion-untrue` warning **for any assertion whose `(subtree, commodity, throughDate)` net balance is unchanged**, provided the deletion and replacement are in **one commit**. (A single commit that preserves a parent's balance can still trigger warnings on an asserted child account, an earlier `throughDate`, a reconciled statement, or a watched checkpoint.)
 - **Valid historical change that alters checked balances:** Send the new line together with an `update-balance-assertion` for every listed warning (setting `amount` to `wouldBe` and a new `note` citing what the revised figure was verified against — `update-balance-assertion` requires a `note`). That triggers `balance-assertion-changed` instead; resend with those overrides and an explanatory `message`.
 - **Valid write when you cannot re-verify yet:** Override `balance-assertion-untrue` with an explanatory `message`. Book reads and writes count outstanding untrue assertions in `untrueBalanceAssertions`, and `GET /helpers/problems` and `/problems` in the UI list them until fixed.
 
